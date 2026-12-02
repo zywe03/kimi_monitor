@@ -1,0 +1,19 @@
+{
+  "name": "kimi-monitor-web",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "dependencies": {
+    "vue": "^3.5.24"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.2",
+    "typescript": "5.9",
+    "vite": "^7.2.7",
+    "vue-tsc": "^3.3.14"
+  }
+}

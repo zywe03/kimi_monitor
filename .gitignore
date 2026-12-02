@@ -102,3 +102,8 @@ Temporary Items
 
 .idea/
 *.iml
+
+# 前端依赖与构建缓存
+web/node_modules/
+internal/web/static/
+config.local.yaml

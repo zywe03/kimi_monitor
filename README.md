@@ -19,11 +19,15 @@
 
 ## 构建
 
-需要 Go 1.27 或更新版本，以及可访问的 PostgreSQL 数据库。数据库操作使用 GORM 和纯 Go 的 pgx 驱动，不依赖 CGO。
+需要 Go 1.27 或更新版本、Bun（用于构建 Vue 管理界面），以及可访问的 PostgreSQL 数据库。数据库操作使用 GORM 和纯 Go 的 pgx 驱动，不依赖 CGO。
 
 ```bash
-go build -o bin/kimi-monitor ./cmd/kimi-monitor
+make build
 ```
+
+`make build` 会先在 `web/` 目录执行 `bun install --frozen-lockfile` 与 `bun run build`，将 Vue 产物写入 `internal/web/static`，再由 `go:embed` 打包并编译到 `bin/kimi_monitor`。前端构建产物不纳入版本控制，克隆后首次构建必须执行 `make build`；修改前端后请重新执行 `make build` 或 `make frontend` 同步静态资源。
+
+本地调试界面时，先运行 `go run ./cmd/kimi-monitor run`，再另开终端执行 `make dev`；Vite 会把 `/api` 与 `/auth` 代理到 `127.0.0.1:8080`。控制台使用严格 CSP（`script-src 'self'`、`style-src 'self'`），因此前端不要引入内联脚本或内联样式。
 
 ## 测试
 

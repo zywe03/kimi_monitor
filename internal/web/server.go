@@ -2,6 +2,7 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -43,26 +44,23 @@ func newRouter(cfg config.Config, db *store.Store, cipher *secrets.Cipher) (*gin
 	}))
 	auth.Register(router)
 
+	// Vite 构建产物：index.html 位于根目录，带哈希的脚本与样式位于 chunks/ 子目录，
+	// 因此整棵目录树通过 /assets/ 提供，而不是逐个注册顶层文件。
 	files, err := fs.Sub(assets, "static")
 	if err != nil {
 		return nil, err
 	}
-	entries, err := fs.ReadDir(files, ".")
+	router.StaticFS("/assets", http.FS(files))
+	index, err := fs.ReadFile(files, "index.html")
 	if err != nil {
 		return nil, err
 	}
-	for _, file := range entries {
-		if file.IsDir() {
-			continue
-		}
-		name := file.Name()
-		path := "/assets/" + name
-		if name == "index.html" {
-			path = "/"
-			name = "/"
-		}
-		router.StaticFileFS(path, name, http.FS(files))
+	serveIndex := func(c *gin.Context) {
+		// FileServer 会把 /index.html 规范化到 ./；根路径不能经过这一重定向。
+		http.ServeContent(c.Writer, c.Request, "index.html", time.Time{}, bytes.NewReader(index))
 	}
+	router.GET("/", serveIndex)
+	router.HEAD("/", serveIndex)
 	api := router.Group("/api", auth.Require(), func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 25*time.Second)
 		defer cancel()

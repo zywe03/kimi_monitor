@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -55,6 +56,17 @@ func TestConsoleRoutes(t *testing.T) {
 	}
 	if w := call("GET", "/", "", 200); !strings.Contains(w.Body.String(), "<html") {
 		t.Fatal("missing embedded index")
+	}
+	// Vite 产物位于 chunks/ 子目录，必须能随 index.html 一起加载。
+	page := call("GET", "/", "", 200).Body.String()
+	refs := regexp.MustCompile(`/assets/[A-Za-z0-9._/-]+`).FindAllString(page, -1)
+	if len(refs) < 2 {
+		t.Fatalf("index references %d assets, want at least 2", len(refs))
+	}
+	for _, ref := range refs {
+		if asset := call("GET", ref, "", 200); asset.Body.Len() == 0 {
+			t.Fatalf("%s served an empty body", ref)
+		}
 	}
 	call("GET", "/api/overview", "", 401)
 	call("GET", "/api/consumption.csv", "", 401)
