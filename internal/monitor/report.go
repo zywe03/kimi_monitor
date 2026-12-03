@@ -69,7 +69,7 @@ func buildConsumptionFooter(consumption model.ConsumptionSummary, checkedAt time
 				item.Currency, localTime.AddDate(0, 0, -1).Format(time.DateOnly), model.FormatCompact(item.Currency, item.YesterdayMicros))
 		}
 	}
-	builder.WriteString("> 口径：相邻成功余额快照下降量，非官方账单。\n")
+	builder.WriteString("> 口径：余额快照或累计消费增量估算，非官方账单。\n")
 	return builder.String()
 }
 
@@ -148,8 +148,11 @@ func buildAccountBlock(platform model.Platform, result model.AccountResult, lowT
 
 	builder.WriteString(statusText(result.Health(lowThresholdMicros, usdToCNYMicros)) + "\n")
 	availableLabel, cashLabel, voucherLabel := "可用", "现金", "代金券"
-	if platform == model.PlatformDeepSeek {
+	switch platform {
+	case model.PlatformDeepSeek:
 		availableLabel, cashLabel, voucherLabel = "总余额", "充值", "赠金"
+	case model.PlatformGLM:
+		availableLabel, cashLabel, voucherLabel = "可用额度", "充值", "赠金"
 	}
 	for _, item := range result.Balances {
 		currency := item.Currency

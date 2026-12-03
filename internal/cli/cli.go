@@ -18,6 +18,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/term"
 
+	"github.com/AyakuraYuki/balancescope/internal/bigmodel"
 	"github.com/AyakuraYuki/balancescope/internal/config"
 	"github.com/AyakuraYuki/balancescope/internal/deepseek"
 	"github.com/AyakuraYuki/balancescope/internal/kimi"
@@ -402,6 +403,7 @@ func runMonitor(ctx context.Context, configPath string, once bool, logger *zerol
 		Clients: map[model.Platform]monitor.BalanceClient{
 			model.PlatformKimi:     kimi.NewClient(httpClient),
 			model.PlatformDeepSeek: deepseek.NewClient(httpClient),
+			model.PlatformGLM:      bigmodel.NewClient(httpClient),
 		},
 		Cipher:   cipher,
 		Settings: runtimeSettings,

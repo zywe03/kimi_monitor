@@ -23,14 +23,15 @@ type Platform string
 const (
 	PlatformKimi     Platform = "kimi"
 	PlatformDeepSeek Platform = "deepseek"
+	PlatformGLM      Platform = "glm"
 )
 
-var Platforms = []Platform{PlatformKimi, PlatformDeepSeek}
+var Platforms = []Platform{PlatformKimi, PlatformDeepSeek, PlatformGLM}
 
 func ParsePlatform(value string) (Platform, error) {
 	platform := Platform(value)
 	switch platform {
-	case PlatformKimi, PlatformDeepSeek:
+	case PlatformKimi, PlatformDeepSeek, PlatformGLM:
 		return platform, nil
 	default:
 		return "", fmt.Errorf("不支持的平台 %q", value)
@@ -38,10 +39,14 @@ func ParsePlatform(value string) (Platform, error) {
 }
 
 func (p Platform) DisplayName() string {
-	if p == PlatformDeepSeek {
+	switch p {
+	case PlatformGLM:
+		return "GLM"
+	case PlatformDeepSeek:
 		return "DeepSeek"
+	default:
+		return "Kimi"
 	}
-	return "Kimi"
 }
 
 // Currency 使用 ISO 4217 代码；当前上游文档只支持 CNY 和 USD。
@@ -67,6 +72,8 @@ type Balance struct {
 	AvailableMicros int64
 	VoucherMicros   int64
 	CashMicros      int64
+	// SpentMicros 是上游累计消费；仅 GLM 使用，Kimi/DeepSeek 恒为 0。
+	SpentMicros int64
 }
 
 // CurrencyBalance 是同一账号在一种币种下的余额。

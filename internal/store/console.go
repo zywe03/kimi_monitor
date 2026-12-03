@@ -135,8 +135,8 @@ type DailyRow struct {
 
 // DailyConsumption 返回单平台北京时间自然日估算；归档账号只保留归档日及之前的日期。
 func (s *Store) DailyConsumption(ctx context.Context, platform model.Platform, start, endExclusive time.Time) ([]DailyRow, error) {
-	const query = `
-WITH changes AS (` + snapshotChanges + `), totals AS (
+	query := `
+WITH changes AS (` + snapshotChangesFor(platform) + `), totals AS (
 	SELECT changes.account_id, changes.currency,
 		(to_timestamp(changes.checked_at / 1000.0) AT TIME ZONE 'Asia/Shanghai')::date AS day,
 		SUM(consumed)::bigint AS consumption_micros

@@ -64,7 +64,7 @@ func platformFromQuery(c *gin.Context) (model.Platform, bool) {
 		return model.PlatformKimi, true
 	}
 	if len(values) != 1 || values[0] == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "platform 只能是 kimi 或 deepseek，且不能重复"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "platform 只能是 kimi、deepseek 或 glm，且不能重复"})
 		return "", false
 	}
 	platform, err := model.ParsePlatform(values[0])
@@ -156,11 +156,10 @@ func (app *console) overview(c *gin.Context) {
 				Voucher:     amount(balance.VoucherMicros),
 				IsAvailable: balance.IsAvailable,
 			}
-			if balance.BalanceAt != nil && !balance.BalanceAt.Before(start) {
-				view.TodayConsumption = new(model.Decimal(data.Consumption[store.ConsumptionKey{
-					AccountID: item.Account.ID,
-					Currency:  balance.Currency,
-				}]))
+			// GLM 缺少累计消费前驱时没有消耗值，必须保持 null 而不是 0。
+			consumed, known := data.Consumption[store.ConsumptionKey{AccountID: item.Account.ID, Currency: balance.Currency}]
+			if balance.BalanceAt != nil && !balance.BalanceAt.Before(start) && (platform != model.PlatformGLM || known) {
+				view.TodayConsumption = new(model.Decimal(consumed))
 			}
 			row.Balances = append(row.Balances, view)
 			if balance.AvailableMicros != nil {
@@ -177,10 +176,7 @@ func (app *console) overview(c *gin.Context) {
 				}
 				totals[balance.Currency].available += *balance.AvailableMicros
 				if view.TodayConsumption != nil {
-					totals[balance.Currency].today += data.Consumption[store.ConsumptionKey{
-						AccountID: item.Account.ID,
-						Currency:  balance.Currency,
-					}]
+					totals[balance.Currency].today += consumed
 					totals[balance.Currency].todayKnown = true
 				}
 			}

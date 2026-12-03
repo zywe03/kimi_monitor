@@ -37,3 +37,10 @@ test("非法平台在 UI 归一化为 Kimi", () => {
   expect(platformModule.currentPlatform()).toBe("kimi");
   expect(platformModule.pageURL("overview", "kimi")).toBe("#overview?platform=kimi");
 });
+
+test("GLM 平台链接与名称", () => {
+  routeModule.route.value = { name: "overview", query: new URLSearchParams("platform=glm") };
+  expect(platformModule.currentPlatform()).toBe("glm");
+  expect(platformModule.pageURL("overview", "glm")).toBe("#overview?platform=glm");
+  expect(platformModule.platformLabel("glm")).toBe("GLM");
+});

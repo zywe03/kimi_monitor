@@ -155,6 +155,6 @@ async function exportCSV() {
       </template>
     </section>
 
-    <NoteLine text="消耗按同账号、同币种的相邻成功余额快照下降量估算，非官方账单。同账号多 Key 不会重复计算；同一间隔内充值与消费可能相互抵消，赠金到期或人工调账也可能形成偏差。" />
+    <NoteLine text="Kimi、DeepSeek 按同账号、同币种相邻成功余额快照的下降量估算，GLM 按上游累计消费的增量估算，均非官方账单。同账号多 Key 不会重复计算；同一间隔内充值与消费可能相互抵消，赠金到期或人工调账也可能形成偏差。" />
   </div>
 </template>

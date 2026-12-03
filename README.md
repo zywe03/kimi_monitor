@@ -1,13 +1,13 @@
 # BalanceScope
 
-BalanceScope 是一个使用 Go 和 Vue 编写的 AI 平台余额监控服务。当前支持 **Kimi** 与 **DeepSeek**，按平台账号查询余额，将加密 API Key、分币种余额快照和通知原文保存到 PostgreSQL，并通过企业微信群机器人发送适合窄屏阅读的 Markdown 报告。
+BalanceScope 是一个使用 Go 和 Vue 编写的 AI 平台余额监控服务。当前支持 **Kimi**、**DeepSeek** 与 **GLM（智谱开放平台）**，按平台账号查询余额，将加密 API Key、分币种余额快照和通知原文保存到 PostgreSQL，并通过企业微信群机器人发送适合窄屏阅读的 Markdown 报告。
 
 ## 功能
 
-- **平台分类**：Kimi、DeepSeek 的账号、余额、消耗估算、每日明细、CSV 和通知历史相互隔离。
+- **平台分类**：Kimi、DeepSeek、GLM 的账号、余额、消耗估算、每日明细、CSV 和通知历史相互隔离。
 - **同账号多 Key**：一个账号可绑定多个 API Key；正常一轮只查询一次，失败时依次尝试备用 Key，余额不会因 Key 数重复汇总。
-- **多币种**：DeepSeek 的 CNY、USD 分别保存、计算和展示，不跨币种求和；仅低余额判断将 USD 按可配置汇率折算为 CNY。
-- **消耗估算**：两个平台均按同账号、同币种相邻成功快照的下降量估算，明确标记为非官方账单。
+- **多币种**：DeepSeek 的 CNY、USD 分别保存、计算和展示，不跨币种求和；Kimi 与 GLM 固定使用 CNY。仅低余额判断将 USD 按可配置汇率折算为 CNY。
+- **消耗估算**：Kimi、DeepSeek 按同账号、同币种相邻成功快照的可用余额下降量估算；GLM 按上游累计消费字段的增量估算，均明确标记为非官方账单。
 - **账号管理**：控制台支持账号与 Key 的新增、编辑、启停、移动、归并和归档；归档清除凭据密文但保留历史。
 - **运行参数**：控制台可调整查询间隔、CNY `low_balance`、全局 `concurrency` 和 `usd_cny_rate`，数据库优先、YAML 逐项兜底，无需重启。
 - **安全**：API Key 使用 AES-256-GCM 加密；去重使用独立派生密钥的 HMAC-SHA256；接口只返回打码名称。
@@ -89,7 +89,7 @@ web:
 | `database.dsn` | 是 | 无 | 已存在且可写的 PostgreSQL DSN |
 | `monitor.interval` | 否 | `10m` | YAML 查询间隔兜底值，Go duration 格式 |
 | `monitor.low_balance` | 否 | `10` | CNY 低余额预警线；USD 按汇率折算为 CNY 后比较 |
-| `monitor.concurrency` | 否 | `4` | Kimi、DeepSeek 合计的账号任务并发上限 |
+| `monitor.concurrency` | 否 | `4` | Kimi、DeepSeek、GLM 合计的账号任务并发上限 |
 | `monitor.usd_cny_rate` | 否 | `7` | 人民币 7:1 美元，即 1 USD = 7 CNY；大于 0，最多六位小数 |
 | `wecom.webhook_url` | 否 | 无 | 默认机器人地址，控制台数据库覆盖值优先 |
 | `web.listen` | 否 | `127.0.0.1:8080` | 管理控制台监听地址 |
@@ -102,6 +102,7 @@ web:
 
 - Kimi：`https://api.moonshot.cn/v1/users/me/balance`
 - DeepSeek：`https://api.deepseek.com/user/balance`
+- GLM：`https://www.bigmodel.cn/api/biz/account/query-customer-account-report`
 
 旧 YAML 中等于 `https://api.moonshot.cn` 的 `kimi.api_base_url` 会产生弃用警告并被忽略；自定义地址会明确报错，请删除该字段。当前版本只使用上述 Kimi 国内官方端点，不再通过配置区分国际站或代理。
 
@@ -183,7 +184,7 @@ web:
 
 ## CLI
 
-CLI 保留旧版单 Token 管理入口，新增 Token 会创建一个独立的单 Key Kimi 账号。DeepSeek 和复杂的账号归并请在控制台管理。
+CLI 保留旧版单 Token 管理入口，新增 Token 会创建一个独立的单 Key Kimi 账号。DeepSeek、GLM 和复杂的账号归并请在控制台管理。
 
 推荐使用标准输入，避免明文进入 shell 历史：
 
@@ -208,15 +209,21 @@ printf '%s\n' 'sk-实际令牌' | ./bin/balancescope add --stdin
 
 ## 消耗估算口径
 
-Kimi 与 DeepSeek 的余额接口都不能提供本地逐笔官方账单。BalanceScope 对每个 `account_id + currency` 的相邻成功快照计算：
+Kimi、DeepSeek、GLM 的余额接口都不能提供本地逐笔官方账单。Kimi、DeepSeek 对每个 `account_id + currency` 的相邻成功快照计算：
 
 ```text
 max(上一次可用/总余额 - 当前可用/总余额, 0)
 ```
 
-下降归入后一次快照所在的北京时间自然日；前驱可以来自午夜之前。失败记录不参与比较，也不会打断成功历史。
+GLM 使用上游累计消费 `totalSpendAmount` 的增量：
 
-同一采集间隔内充值与消费可能抵消，赠金到期、人工调账或平台修正也可能形成偏差。页面、JSON、CSV 和企业微信统一标记 `balance_snapshot_estimate` / “估算”，正式对账仍以平台账单为准。
+```text
+max(当前累计消费 - 上一次累计消费, 0)
+```
+
+增量归入后一次快照所在的北京时间自然日；前驱可以来自午夜之前。失败记录不参与比较，也不会打断成功历史。
+
+余额快照口径下，同一采集间隔内充值与消费可能抵消；赠金到期、人工调账或平台修正也可能形成偏差。页面、JSON、CSV 和企业微信统一标记 `balance_snapshot_estimate` / “估算”，正式对账仍以平台账单为准。
 
 DeepSeek 的 `is_available=false` 是有效业务状态，余额仍原样保存并显示“平台不可用”，不会改写为 0 或伪装成采集失败。
 
@@ -241,10 +248,10 @@ DeepSeek 的 `is_available=false` 是有效业务状态，余额仍原样保存�
 ### 消耗估算（北京时间）
 > 统计截至：23:39:34
 > CNY 今日：**¥39.89**
-> 口径：相邻成功余额快照下降量，非官方账单。
+> 口径：余额快照或累计消费增量估算，非官方账单。
 ```
 
-每天 08、11、15 点时段还展示昨日分币种汇总。Kimi 与 DeepSeek 分别发送，单个平台推送失败不阻止另一个平台；已确认发送的分片才写入通知历史。
+每天 08、11、15 点时段还展示昨日分币种汇总。Kimi、DeepSeek 与 GLM 分别发送，单个平台推送失败不阻止其他平台；已确认发送的分片才写入通知历史。
 
 ## Supervisor 部署
 
@@ -279,7 +286,7 @@ RHEL 系发行版通常使用 `/etc/supervisord.d/balancescope.ini`。模板设�
 
 - `accounts`：不可变平台、名称、备注、启停、归档和归并目标。
 - `tokens`：Key 的账号归属、打码名称、备注、全局唯一 HMAC 摘要、可加密的密文和归档状态。
-- `balance_records`：永久账号归属、可空来源 Key、采集时间、币种、整数微单位余额、可选 `is_available` 和错误。失败不写零余额。
+- `balance_records`：永久账号归属、可空来源 Key、采集时间、币种、整数微单位余额、可空累计消费（仅 GLM）、可选 `is_available` 和错误。失败不写零余额。
 - `runtime_settings`：四项全局运行参数的数据库覆盖值。
 - `webhook_settings`：加密后的全局机器人覆盖地址。
 - `notification_parts`：平台、全局批次、分片序号和实际发送原文。

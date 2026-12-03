@@ -141,7 +141,7 @@ async function clearWebhook() {
 </script>
 
 <template>
-  <PageHead title="系统设置" subtitle="运行参数对 Kimi 和 DeepSeek 全局生效，通知机器人全局共用。" />
+  <PageHead title="系统设置" subtitle="运行参数对 Kimi、DeepSeek 和 GLM 全局生效，通知机器人全局共用。" />
 
   <p v-if="loading" class="muted">正在加载…</p>
   <section v-else-if="loadError && (!monitor || !webhook)" class="panel">
@@ -167,7 +167,7 @@ async function clearWebhook() {
           <FormField label="USD/CNY 汇率 usd_cny_rate" :hint="'当前来源：' + sourceName[monitor.sources.usd_cny_rate] + '；人民币 ' + (decimalShort(usdToCNY) || '…') + ':1 美元，必须大于 0，最多六位小数。'">
             <template #default="{ id, hintId }"><input :id="id" v-model="usdToCNY" inputmode="decimal" required :aria-describedby="hintId"></template>
           </FormField>
-          <FormField label="全局账号并发 concurrency" :hint="'当前来源：' + sourceName[monitor.sources.concurrency] + '；限制两个平台合计的账号任务数。'">
+          <FormField label="全局账号并发 concurrency" :hint="'当前来源：' + sourceName[monitor.sources.concurrency] + '；限制各平台合计的账号任务数。'">
             <template #default="{ id, hintId }"><input :id="id" v-model.number="concurrency" type="number" min="1" step="1" required :aria-describedby="hintId"></template>
           </FormField>
           <p v-if="monitorError" class="error" role="alert">{{ monitorError }}</p>

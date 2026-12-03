@@ -8,7 +8,7 @@ security:
   # 使用 balancescope generate-key 生成，不要与 API Key 混淆。
   master_key: "替换为32字节主密钥的Base64或十六进制表示"
 
-# Kimi 和 DeepSeek 使用各自固定官方端点，不再需要 api_base_url。
+# Kimi、DeepSeek 和 GLM 使用各自固定官方端点，不再需要 api_base_url。
 # 账号及 API Key 在控制台“账号与 Key”页面管理。
 monitor:
   # 以下为数据库无覆盖记录时的 YAML 兜底值。

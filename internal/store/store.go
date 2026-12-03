@@ -55,6 +55,7 @@ type balanceRecord struct {
 	AvailableMicros *int64
 	VoucherMicros   *int64
 	CashMicros      *int64
+	SpentMicros     *int64
 	IsAvailable     *bool
 	Error           string         `gorm:"not null;default:''"`
 	Account         *accountRecord `gorm:"foreignKey:AccountID;constraint:OnUpdate:RESTRICT,OnDelete:RESTRICT"`
@@ -106,6 +107,15 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		&accountRecord{}, &tokenRecord{}, &balanceRecord{}, &webhookSetting{}, &notificationPart{}, &runtimeSetting{},
 	); err != nil {
 		return closeOnError(fmt.Errorf("迁移数据库结构失败: %w", err))
+	}
+	// 手工迁移脚本创建的 CHECK 约束不在 GORM 管理范围，需在此放宽以允许 glm。
+	if err := gormDB.WithContext(ctx).Exec(`DO $$ BEGIN
+		IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'accounts'::regclass AND conname = 'chk_accounts_platform') THEN
+			ALTER TABLE accounts DROP CONSTRAINT chk_accounts_platform,
+				ADD CONSTRAINT chk_accounts_supported_platform CHECK (platform IN ('kimi', 'deepseek', 'glm'));
+		END IF;
+	END $$`).Error; err != nil {
+		return closeOnError(fmt.Errorf("迁移账号平台约束失败: %w", err))
 	}
 	return &Store{db: gormDB}, nil
 }
@@ -201,6 +211,7 @@ func (s *Store) RecordSuccess(ctx context.Context, accountID int64, sourceKeyID 
 				AvailableMicros: new(item.Balance.AvailableMicros),
 				VoucherMicros:   new(item.Balance.VoucherMicros),
 				CashMicros:      new(item.Balance.CashMicros),
+				SpentMicros:     new(item.Balance.SpentMicros),
 				IsAvailable:     batch.IsAvailable,
 			}
 			if err := tx.Create(&record).Error; err != nil {
@@ -235,6 +246,10 @@ func snapshotFromRecord(record balanceRecord) (*model.Snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
+	spent := int64(0)
+	if record.SpentMicros != nil {
+		spent = *record.SpentMicros
+	}
 	return &model.Snapshot{
 		ID:          record.ID,
 		AccountID:   record.AccountID,
@@ -245,6 +260,7 @@ func snapshotFromRecord(record balanceRecord) (*model.Snapshot, error) {
 			AvailableMicros: *record.AvailableMicros,
 			VoucherMicros:   *record.VoucherMicros,
 			CashMicros:      *record.CashMicros,
+			SpentMicros:     spent,
 		},
 		IsAvailable: record.IsAvailable,
 	}, nil
@@ -275,12 +291,18 @@ func (s *Store) RecordFailure(ctx context.Context, accountID int64, sourceKeyID 
 }
 
 // 区间只限制当前记录；前驱必须属于同一账号和同一币种，可位于区间开始前。
-const snapshotChanges = `
-SELECT current_record.account_id, current_record.currency, current_record.checked_at,
-	greatest(previous_record.available_micros::numeric - current_record.available_micros, 0) AS consumed
+func snapshotChangesFor(platform model.Platform) string {
+	consumed := "greatest(previous_record.available_micros::numeric - current_record.available_micros, 0)"
+	// GLM 余额受信用额度影响，消耗只能取累计消费增量；缺前驱时返回 NULL 以区别于 0。
+	if platform == model.PlatformGLM {
+		consumed = `CASE WHEN current_record.spent_micros IS NULL OR previous_record.spent_micros IS NULL THEN NULL
+		ELSE greatest(current_record.spent_micros::numeric - previous_record.spent_micros, 0) END`
+	}
+	return `SELECT current_record.account_id, current_record.currency, current_record.checked_at,
+	` + consumed + ` AS consumed
 FROM balance_records AS current_record
 LEFT JOIN LATERAL (
-	SELECT previous_record.available_micros
+	SELECT previous_record.available_micros, previous_record.spent_micros
 	FROM balance_records AS previous_record
 	WHERE previous_record.account_id = current_record.account_id
 		AND previous_record.currency = current_record.currency
@@ -292,6 +314,7 @@ LEFT JOIN LATERAL (
 WHERE current_record.error = ''
 	AND current_record.checked_at >= ?
 	AND current_record.checked_at <= ?`
+}
 
 // ConsumptionKey 防止账号或币种之间的消耗混合。
 type ConsumptionKey struct {
@@ -300,9 +323,14 @@ type ConsumptionKey struct {
 }
 
 func (s *Store) SumConsumptionByAccount(ctx context.Context, platform model.Platform, start, end time.Time) (map[ConsumptionKey]int64, error) {
-	const query = `SELECT changes.account_id, changes.currency, sum(consumed)::bigint AS consumption_micros FROM (` + snapshotChanges + `
+	// GLM 需要保留 0 值（已采集且无增量），与缺少累计值前驱的 NULL 区分。
+	condition := "consumed > 0"
+	if platform == model.PlatformGLM {
+		condition = "consumed IS NOT NULL"
+	}
+	query := `SELECT changes.account_id, changes.currency, sum(consumed)::bigint AS consumption_micros FROM (` + snapshotChangesFor(platform) + `
 	) changes JOIN accounts ON accounts.id = changes.account_id
-	WHERE accounts.platform = ? AND consumed > 0 GROUP BY changes.account_id, changes.currency`
+	WHERE accounts.platform = ? AND ` + condition + ` GROUP BY changes.account_id, changes.currency`
 	var rows []struct {
 		AccountID         int64          `gorm:"column:account_id"`
 		Currency          model.Currency `gorm:"column:currency"`

@@ -16,6 +16,7 @@ import type { OverviewData } from "../lib/types";
 
 const platform = currentPlatform();
 const label = platformLabel(platform);
+const totalAvailableLabel = platform === "glm" ? "可用额度" : "可用余额";
 const data = ref<OverviewData | null>(null);
 const loading = ref(true);
 const error = ref("");
@@ -57,7 +58,7 @@ const cards = computed(() => {
   const result: Array<{ key: string; label: string; icon: string; value: string; note: string; hero: boolean }> = [];
   for (const total of data.value?.totals ?? []) {
     result.push({
-      key: total.currency + "-available", label: `${total.currency} 可用余额`, icon: "wallet",
+      key: total.currency + "-available", label: `${total.currency} ${totalAvailableLabel}`, icon: "wallet",
       value: money(total.available, total.currency), note: "按账号最近一次成功快照汇总", hero: result.length === 0,
     });
     result.push({
@@ -78,9 +79,14 @@ function nonzero(value: string | null): boolean {
 }
 
 function balanceNames(): { available: string; cash: string; voucher: string } {
-  return platform === "deepseek"
-    ? { available: "总余额", cash: "充值", voucher: "赠金" }
-    : { available: "可用余额", cash: "现金", voucher: "代金券" };
+  switch (platform) {
+    case "glm":
+      return { available: "可用额度", cash: "充值", voucher: "赠金" };
+    case "deepseek":
+      return { available: "总余额", cash: "充值", voucher: "赠金" };
+    default:
+      return { available: "可用余额", cash: "现金", voucher: "代金券" };
+  }
 }
 
 function schedule(seconds?: number) {
@@ -121,7 +127,7 @@ onUnmounted(() => window.clearTimeout(timer));
 </script>
 
 <template>
-  <PageHead :title="label + ' 监控概览'" subtitle="按账号和币种查看余额与快照消耗估算。">
+  <PageHead :title="label + ' 监控概览'" subtitle="按账号和币种查看余额与消耗估算。">
     <PlatformSwitch />
     <button type="button" class="btn" @click="load(false)"><Icon name="refresh" />刷新数据</button>
   </PageHead>

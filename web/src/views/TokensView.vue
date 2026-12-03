@@ -48,9 +48,16 @@ const mergeTargetID = ref(0);
 const mergeOpen = computed(() => mergeSource.value !== null);
 const mergeTargets = computed(() => accounts.value.filter(account => account.id !== mergeSource.value?.id));
 
-const keyHint = computed(() => platform === "kimi"
-  ? "填写以 sk- 开头的普通 Kimi API Key。保存后仅显示打码名称。"
-  : "填写用于 DeepSeek 账号余额查询的 API Key。保存后仅显示打码名称。");
+const keyHint = computed(() => {
+  switch (platform) {
+    case "deepseek":
+      return "填写用于 DeepSeek 账号余额查询的 API Key。保存后仅显示打码名称。";
+    case "glm":
+      return "填写用于 GLM 账号余额查询的智谱开放平台 API Key。保存后仅显示打码名称。";
+    default:
+      return "填写以 sk- 开头的普通 Kimi API Key。保存后仅显示打码名称。";
+  }
+});
 
 async function load() {
   loading.value = true;
