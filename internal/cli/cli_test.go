@@ -114,7 +114,7 @@ wecom:
 		t.Fatalf("重复添加错误日志不明确: %s", stdout.String())
 	}
 
-	for index, expected := range []string{"🟢 正常", "今日估算"} {
+	for index, expected := range []string{"🟢 正常", "当日总消耗"} {
 		if index == 1 {
 			mutex.Lock()
 			available = "5"
@@ -138,7 +138,7 @@ wecom:
 			t.Fatalf("第 %d 轮结构化日志错误: %+v", index+1, roundLog)
 		}
 		message := <-messages
-		for _, expectedText := range []string{"BalanceScope · Kimi", expected, "sk-abcd****5678", "备注：生产环境主账号", "### 消耗估算（北京时间）"} {
+		for _, expectedText := range []string{"BalanceScope · Kimi", expected, "sk-abcd****5678", "备注：生产环境主账号", "### 消耗统计（北京时间）"} {
 			if !strings.Contains(message, expectedText) {
 				t.Fatalf("第 %d 轮报告缺少 %q: %s", index+1, expectedText, message)
 			}
@@ -146,7 +146,7 @@ wecom:
 		if strings.Contains(message, plaintext) {
 			t.Fatal("报告泄露了令牌明文")
 		}
-		if index == 1 && (!strings.Contains(message, "余额不足") || !strings.Contains(message, "¥5.00") || !strings.Contains(message, "> CNY 今日估算：**¥45.00**")) {
+		if index == 1 && (!strings.Contains(message, "余额不足") || !strings.Contains(message, "¥5.000000") || !strings.Contains(message, "> 当日总消耗：**¥45.000000**")) {
 			t.Fatalf("低余额或消耗报告错误: %s", message)
 		}
 	}
