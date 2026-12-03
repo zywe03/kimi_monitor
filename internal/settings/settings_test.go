@@ -39,7 +39,7 @@ func (s *stubStore) ClearRuntimeSettings(context.Context) error {
 func testConfig(t *testing.T) config.Config {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	body := "database:\n  dsn: postgres://localhost/test\nmonitor:\n  interval: 10m\n  low_balance: 5\n  concurrency: 2\n"
+	body := "database:\n  dsn: postgres://localhost/test\nmonitor:\n  interval: 10m\n  low_balance: 5\n  concurrency: 2\n  usd_cny_rate: 6.5\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -58,21 +58,21 @@ func TestManagerDatabaseOverrideSaveAndClear(t *testing.T) {
 		t.Fatal(err)
 	}
 	current := manager.Current()
-	if current.Interval != 10*time.Minute || current.Concurrency != 2 || current.LowBalanceMicros != 0 {
+	if current.Interval != 10*time.Minute || current.Concurrency != 2 || current.LowBalanceMicros != 0 || current.USDToCNYMicros != 6_500_000 {
 		t.Fatalf("逐项兜底错误: %+v", current)
 	}
-	if current.IntervalSource != SourceConfig || current.LowBalanceSource != SourceDatabase {
+	if current.IntervalSource != SourceConfig || current.LowBalanceSource != SourceDatabase || current.USDToCNYSource != SourceConfig {
 		t.Fatalf("配置来源错误: %+v", current)
 	}
 
-	saved, err := manager.Save(t.Context(), 60, "12.5", 6)
+	saved, err := manager.Save(t.Context(), 60, "12.5", 6, "7.25")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if saved.Interval != time.Minute || saved.LowBalanceMicros != 12_500_000 || saved.Concurrency != 6 {
+	if saved.Interval != time.Minute || saved.LowBalanceMicros != 12_500_000 || saved.Concurrency != 6 || saved.USDToCNYMicros != 7_250_000 {
 		t.Fatalf("保存后快照错误: %+v", saved)
 	}
-	if store.values[config.SettingInterval] != "1m0s" || store.saves != 1 {
+	if store.values[config.SettingInterval] != "1m0s" || store.values[config.SettingUSDToCNY] != "7.250000" || store.saves != 1 {
 		t.Fatalf("数据库值错误: %+v", store.values)
 	}
 	select {
@@ -88,11 +88,23 @@ func TestManagerDatabaseOverrideSaveAndClear(t *testing.T) {
 	if manager.Current().Interval != time.Minute {
 		t.Fatal("非法值不应覆盖最后良好快照")
 	}
-	if _, err := manager.Save(t.Context(), 0, "12.5", 6); err == nil {
+	store.values[config.SettingInterval] = "1m0s"
+	store.values[config.SettingUSDToCNY] = "0"
+	if err := manager.Reload(t.Context()); err == nil {
+		t.Fatal("零汇率外部数据库值应返回错误")
+	}
+	if manager.Current().USDToCNYMicros != 7_250_000 {
+		t.Fatal("非法汇率不应覆盖最后良好快照")
+	}
+	delete(store.values, config.SettingUSDToCNY)
+	if _, err := manager.Save(t.Context(), 0, "12.5", 6, "7.25"); err == nil {
 		t.Fatal("零间隔应被拒绝")
 	}
+	if _, err := manager.Save(t.Context(), 60, "12.5", 6, "0"); err == nil {
+		t.Fatal("零汇率应被拒绝")
+	}
 	store.saveErr = errors.New("write failed")
-	if _, err := manager.Save(t.Context(), 120, "12.5", 6); err == nil {
+	if _, err := manager.Save(t.Context(), 120, "12.5", 6, "7.25"); err == nil {
 		t.Fatal("数据库保存失败应返回错误")
 	}
 	if manager.Current().Interval != time.Minute {
@@ -103,7 +115,7 @@ func TestManagerDatabaseOverrideSaveAndClear(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cleared.Interval != 10*time.Minute || cleared.LowBalanceMicros != 5_000_000 || cleared.Concurrency != 2 {
+	if cleared.Interval != 10*time.Minute || cleared.LowBalanceMicros != 5_000_000 || cleared.Concurrency != 2 || cleared.USDToCNYMicros != 6_500_000 {
 		t.Fatalf("清除后未恢复 YAML: %+v", cleared)
 	}
 }

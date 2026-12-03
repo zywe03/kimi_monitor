@@ -145,7 +145,9 @@ h1:focus, main:focus { outline: none; }
 .identity small { font-size: .75rem; }
 .workspace { min-width: 0; }
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 clamp(1.25rem,3.1vw,3.4rem); min-height: 4.1rem; border-bottom: 1px solid var(--quiet-line); }
+.topbar-meta { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .4rem 1rem; }
 .crumb, .zone { display: inline-flex; align-items: center; gap: .55rem; color: var(--muted); font-size: .8rem; }
+.exchange-rate { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .crumb strong { color: var(--text); font-weight: 500; }
 .slash { color: var(--dim); padding: 0 .15rem; }
 .zone span { font: .74rem var(--mono); }
@@ -308,7 +310,8 @@ dialog.preview .raw { padding: 1rem; background: var(--page); border-radius: .5r
   .sidebar { padding-inline: .8rem; }
   .brand { font-size: 1.1rem; }
   #nav a { flex-direction: column; gap: .25rem; padding-block: .55rem; font-size: .75rem; }
-  .topbar { padding-inline: 1rem; min-height: 2.8rem; }
+  .topbar { padding-inline: 1rem; min-height: 2.8rem; flex-wrap: wrap; gap: .35rem; padding-block: .65rem; }
+  .topbar-meta { flex: 1 1 100%; justify-content: space-between; }
   .zone, .crumb { font-size: .74rem; }
   #content { padding: 1.4rem 1rem 2.5rem; }
   .page-head { align-items: flex-start; flex-wrap: wrap; gap: .75rem; margin-bottom: 1.1rem; }
@@ -354,6 +357,11 @@ dialog.preview .raw { padding: 1rem; background: var(--page); border-radius: .5r
 .platform-switch a:hover { color: var(--text); background: var(--hover); }
 .platform-switch a[aria-current="page"] { color: var(--accent-ink); background: var(--accent); }
 .account-list, .management-list { display: grid; gap: 1rem; padding: 1.15rem 1.3rem; }
+.account-list-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: .55rem 1rem; }
+.cards-per-row { display: inline-flex; align-items: center; gap: .45rem; margin: 0; color: var(--muted); font-size: .8rem; font-weight: 500; white-space: nowrap; }
+.cards-per-row select { width: auto; min-height: 2.4rem; padding: .35rem 1.9rem .35rem .6rem; font-size: .8rem; }
+.account-list.account-columns-2 { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.account-list.account-columns-3 { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .account-card { min-width: 0; border: 1px solid var(--quiet-line); border-radius: .7rem; background: var(--raised); overflow: hidden; }
 .account-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; padding: 1rem; }
 .account-card-head p { margin-top: .3rem; overflow-wrap: anywhere; }
@@ -390,6 +398,8 @@ select:focus { border-color: var(--accent); }
   .page-head .actions, .platform-switch { width: 100%; }
   .platform-switch a { flex: 1; }
   .account-list { padding: .85rem; }
+  .account-list.account-columns-2, .account-list.account-columns-3 { grid-template-columns: 1fr; }
+  .account-list-actions { width: 100%; justify-content: space-between; }
   .account-card-head { gap: .5rem; }
   .key-row { grid-template-columns: 1fr; gap: .65rem; }
   .key-row .row-actions { grid-column: auto; }

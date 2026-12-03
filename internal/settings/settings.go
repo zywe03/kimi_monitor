@@ -22,9 +22,11 @@ type Snapshot struct {
 	Interval          time.Duration
 	LowBalanceMicros  int64
 	Concurrency       int
+	USDToCNYMicros    int64
 	IntervalSource    string
 	LowBalanceSource  string
 	ConcurrencySource string
+	USDToCNYSource    string
 }
 
 type Store interface {
@@ -48,9 +50,11 @@ func NewManager(ctx context.Context, store Store, cfg config.Config) (*Manager, 
 			Interval:          cfg.Monitor.Interval.Duration,
 			LowBalanceMicros:  cfg.LowBalanceMicros(),
 			Concurrency:       cfg.Monitor.Concurrency,
+			USDToCNYMicros:    cfg.USDToCNYMicros(),
 			IntervalSource:    SourceConfig,
 			LowBalanceSource:  SourceConfig,
 			ConcurrencySource: SourceConfig,
+			USDToCNYSource:    SourceConfig,
 		},
 		updates: make(chan struct{}, 1),
 	}
@@ -112,10 +116,18 @@ func (m *Manager) resolve(values map[string]string) (Snapshot, error) {
 		snapshot.Concurrency = concurrency
 		snapshot.ConcurrencySource = SourceDatabase
 	}
+	if value, ok := values[config.SettingUSDToCNY]; ok {
+		micros, err := model.ParseMicros(value)
+		if err != nil || micros <= 0 {
+			return Snapshot{}, errors.New("数据库 monitor.usd_cny_rate 必须是大于 0、最多六位小数的汇率")
+		}
+		snapshot.USDToCNYMicros = micros
+		snapshot.USDToCNYSource = SourceDatabase
+	}
 	return snapshot, nil
 }
 
-func (m *Manager) Save(ctx context.Context, intervalSeconds int64, lowBalance string, concurrency int) (Snapshot, error) {
+func (m *Manager) Save(ctx context.Context, intervalSeconds int64, lowBalance string, concurrency int, usdToCNY string) (Snapshot, error) {
 	const maxDurationSeconds = int64((time.Duration(1<<63 - 1)) / time.Second)
 	if intervalSeconds <= 0 || intervalSeconds > maxDurationSeconds {
 		return m.Current(), errors.New("interval_seconds 必须是大于 0 的有效秒数")
@@ -127,10 +139,15 @@ func (m *Manager) Save(ctx context.Context, intervalSeconds int64, lowBalance st
 	if concurrency <= 0 {
 		return m.Current(), errors.New("concurrency 必须是正整数")
 	}
+	rateMicros, err := model.ParseMicros(usdToCNY)
+	if err != nil || rateMicros <= 0 {
+		return m.Current(), errors.New("usd_cny_rate 必须是大于 0、最多六位小数的汇率")
+	}
 	values := map[string]string{
 		config.SettingInterval:    (time.Duration(intervalSeconds) * time.Second).String(),
 		config.SettingLowBalance:  model.Decimal(micros),
 		config.SettingConcurrency: strconv.Itoa(concurrency),
+		config.SettingUSDToCNY:    model.Decimal(rateMicros),
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

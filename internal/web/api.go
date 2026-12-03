@@ -83,9 +83,11 @@ func (app *console) runtimeSnapshot() settings.Snapshot {
 		Interval:          app.cfg.Monitor.Interval.Duration,
 		LowBalanceMicros:  app.cfg.LowBalanceMicros(),
 		Concurrency:       app.cfg.Monitor.Concurrency,
+		USDToCNYMicros:    app.cfg.USDToCNYMicros(),
 		IntervalSource:    settings.SourceConfig,
 		LowBalanceSource:  settings.SourceConfig,
 		ConcurrencySource: settings.SourceConfig,
+		USDToCNYSource:    settings.SourceConfig,
 	}
 }
 
@@ -188,7 +190,7 @@ func (app *console) overview(c *gin.Context) {
 		} else if item.Error != "" {
 			row.Status = string(model.HealthError)
 		} else if len(probe.Balances) > 0 {
-			row.Status = string(probe.Health(runtime.LowBalanceMicros))
+			row.Status = string(probe.Health(runtime.LowBalanceMicros, runtime.USDToCNYMicros))
 		}
 		accounts = append(accounts, row)
 	}
@@ -211,6 +213,7 @@ func (app *console) overview(c *gin.Context) {
 		"totals":           totalViews,
 		"notification":     notification,
 		"threshold":        model.Decimal(runtime.LowBalanceMicros),
+		"usd_cny_rate":     model.Decimal(runtime.USDToCNYMicros),
 		"interval_seconds": int64(runtime.Interval / time.Second),
 		"today":            now.Format(time.DateOnly),
 		"estimated":        true,
@@ -236,10 +239,12 @@ func (app *console) monitorSettings(c *gin.Context) {
 		"interval_seconds": int64(current.Interval / time.Second),
 		"low_balance":      model.Decimal(current.LowBalanceMicros),
 		"concurrency":      current.Concurrency,
+		"usd_cny_rate":     model.Decimal(current.USDToCNYMicros),
 		"sources": gin.H{
-			"interval":    current.IntervalSource,
-			"low_balance": current.LowBalanceSource,
-			"concurrency": current.ConcurrencySource,
+			"interval":     current.IntervalSource,
+			"low_balance":  current.LowBalanceSource,
+			"concurrency":  current.ConcurrencySource,
+			"usd_cny_rate": current.USDToCNYSource,
 		},
 	})
 }
@@ -253,15 +258,16 @@ func (app *console) saveMonitorSettings(c *gin.Context) {
 		IntervalSeconds *int64  `json:"interval_seconds"`
 		LowBalance      *string `json:"low_balance"`
 		Concurrency     *int    `json:"concurrency"`
+		USDToCNY        *string `json:"usd_cny_rate"`
 	}
 	if !decodeJSON(c, &form) {
 		return
 	}
-	if form.IntervalSeconds == nil || form.LowBalance == nil || form.Concurrency == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整提供 interval_seconds、low_balance 和 concurrency"})
+	if form.IntervalSeconds == nil || form.LowBalance == nil || form.Concurrency == nil || form.USDToCNY == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整提供 interval_seconds、low_balance、concurrency 和 usd_cny_rate"})
 		return
 	}
-	if _, err := app.settings.Save(c.Request.Context(), *form.IntervalSeconds, *form.LowBalance, *form.Concurrency); err != nil {
+	if _, err := app.settings.Save(c.Request.Context(), *form.IntervalSeconds, *form.LowBalance, *form.Concurrency, *form.USDToCNY); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}

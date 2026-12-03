@@ -54,6 +54,7 @@ export interface OverviewData {
   totals: CurrencyTotal[];
   notification: NotificationRow | null;
   threshold: string;
+  usd_cny_rate: string;
   interval_seconds: number;
   today: string;
   estimated: true;
@@ -84,10 +85,12 @@ export interface MonitorSettings {
   interval_seconds: number;
   low_balance: string;
   concurrency: number;
+  usd_cny_rate: string;
   sources: {
     interval: SettingSource;
     low_balance: SettingSource;
     concurrency: SettingSource;
+    usd_cny_rate: SettingSource;
   };
 }
 

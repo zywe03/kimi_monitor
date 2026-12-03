@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import EmptyState from "../components/EmptyState.vue";
 import Icon from "../components/Icon.vue";
 import MetricCard from "../components/MetricCard.vue";
@@ -22,6 +22,24 @@ const error = ref("");
 const previewOpen = ref(false);
 const view = ref<HTMLElement | null>(null);
 let timer: number | undefined;
+
+const cardsPerRowStorageKey = "balancescope.overview.cards-per-row";
+function savedCardsPerRow(): number {
+  try {
+    const saved = Number(window.localStorage.getItem(cardsPerRowStorageKey));
+    return [1, 2, 3].includes(saved) ? saved : 1;
+  } catch {
+    return 1;
+  }
+}
+const cardsPerRow = ref(savedCardsPerRow());
+watch(cardsPerRow, value => {
+  try {
+    window.localStorage.setItem(cardsPerRowStorageKey, String(value));
+  } catch {
+    // 浏览器禁用本地存储时仍保留当前页面内的选择。
+  }
+});
 
 const accounts = computed(() => data.value?.accounts ?? []);
 const problematic = computed(() => accounts.value.filter(account => ["low", "exhausted", "unavailable", "error"].includes(account.status)).length);
@@ -130,7 +148,15 @@ onUnmounted(() => window.clearTimeout(timer));
 
       <Panel title="账号余额" icon="pulse">
         <template #actions>
-          <a class="text-btn" :href="pageURL('tokens')">管理账号与 Key<Icon name="chevron" /></a>
+          <div class="account-list-actions">
+            <label class="cards-per-row">
+              每行
+              <select v-model.number="cardsPerRow" aria-label="每行账号卡片数">
+                <option v-for="count in [1, 2, 3]" :key="count" :value="count">{{ count }} 张</option>
+              </select>
+            </label>
+            <a class="text-btn" :href="pageURL('tokens')">管理账号与 Key<Icon name="chevron" /></a>
+          </div>
         </template>
         <EmptyState
           v-if="!accounts.length"
@@ -140,7 +166,7 @@ onUnmounted(() => window.clearTimeout(timer));
         >
           <a class="btn primary" :href="pageURL('tokens')">创建账号</a>
         </EmptyState>
-        <div v-else class="account-list">
+        <div v-else class="account-list" :class="`account-columns-${cardsPerRow}`">
           <article v-for="account in accounts" :key="account.id" class="account-card">
             <header class="account-card-head">
               <div>
@@ -173,7 +199,7 @@ onUnmounted(() => window.clearTimeout(timer));
           </article>
         </div>
         <div class="section-end">
-          <span>低余额阈值 {{ decimalShort(data.threshold) }}（各币种同数值）</span>
+          <span>低余额阈值 {{ decimalShort(data.threshold) }} CNY · 汇率 人民币 {{ decimalShort(data.usd_cny_rate) }}:1 美元</span>
           <span>{{ newest ? "最近采集 " + timeText(newest) : "采集间隔 " + intervalLabel(data.interval_seconds) }}</span>
         </div>
       </Panel>

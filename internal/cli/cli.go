@@ -56,8 +56,9 @@ func newRootCommand(stdin io.Reader, stdout io.Writer, logger *zerolog.Logger) *
   security.master_key   32 字节主密钥的 Base64 或十六进制表示
   database.dsn          PostgreSQL DSN
   monitor.interval      查询间隔，默认 10m；可由控制台数据库设置覆盖
-  monitor.low_balance   低余额预警线（各币种同数值），默认 10
+  monitor.low_balance   CNY 低余额预警线，默认 10
   monitor.concurrency   全局账号并发查询数，默认 4
+  monitor.usd_cny_rate  1 USD 对应的 CNY 数量，默认 7
   wecom.webhook_url     企业微信群机器人默认 webhook 地址
   web.enabled           运行时启用管理界面，默认关闭
 
@@ -110,7 +111,7 @@ func newGenerateKeyCommand() *cobra.Command {
 func newHashPasswordCommand() *cobra.Command {
 	var stdinMode bool
 	cmd := &cobra.Command{
-		Use: "hash-password",
+		Use:   "hash-password",
 		Short: "为本地管理员生成 bcrypt 密码哈希",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 0 {

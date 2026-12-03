@@ -177,7 +177,7 @@ func (s *Service) checkOne(ctx context.Context, account model.Account, checkedAt
 }
 
 // BuildReport 从 PostgreSQL 汇总单平台北京时间当日/昨日消耗估算。
-func (s *Service) BuildReport(ctx context.Context, platform model.Platform, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros int64) ([]string, error) {
+func (s *Service) BuildReport(ctx context.Context, platform model.Platform, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros, usdToCNYMicros int64) ([]string, error) {
 	localTime := checkedAt.In(config.CST())
 	year, month, day := localTime.Date()
 	todayStart := time.Date(year, month, day, 0, 0, 0, 0, config.CST())
@@ -231,7 +231,7 @@ func (s *Service) BuildReport(ctx context.Context, platform model.Platform, resu
 	slices.SortFunc(summary.Items, func(a, b model.CurrencyConsumption) int {
 		return strings.Compare(string(a.Currency), string(b.Currency))
 	})
-	return BuildMessages(platform, results, checkedAt, lowThresholdMicros, summary), nil
+	return BuildMessages(platform, results, checkedAt, lowThresholdMicros, usdToCNYMicros, summary), nil
 }
 
 func consumptionTotal(totals map[model.Currency]*model.CurrencyConsumption, currency model.Currency) *model.CurrencyConsumption {
@@ -259,8 +259,11 @@ func RunOnce(ctx context.Context, service *Service, delivery *Delivery, logger *
 		return nil
 	}
 	lowThreshold := int64(0)
+	usdToCNY := model.DefaultUSDToCNYMicros
 	if service.Settings != nil {
-		lowThreshold = service.Settings.Current().LowBalanceMicros
+		current := service.Settings.Current()
+		lowThreshold = current.LowBalanceMicros
+		usdToCNY = current.USDToCNYMicros
 	}
 	var deliveryErrors []error
 	messageCount := 0
@@ -269,7 +272,7 @@ func RunOnce(ctx context.Context, service *Service, delivery *Delivery, logger *
 		if len(platformResults) == 0 {
 			continue
 		}
-		messages, err := service.BuildReport(ctx, platform, platformResults, time.Now(), lowThreshold)
+		messages, err := service.BuildReport(ctx, platform, platformResults, time.Now(), lowThreshold, usdToCNY)
 		if err != nil {
 			deliveryErrors = append(deliveryErrors, err)
 			continue

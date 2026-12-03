@@ -14,10 +14,10 @@ import (
 )
 
 // BuildMessages 按平台生成报告，超出限制时以完整账号块拆分。
-func BuildMessages(platform model.Platform, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros int64, consumption model.ConsumptionSummary) []string {
+func BuildMessages(platform model.Platform, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros, usdToCNYMicros int64, consumption model.ConsumptionSummary) []string {
 	title := "## BalanceScope · " + platform.DisplayName()
-	header := buildHeader(title, results, checkedAt, lowThresholdMicros)
-	continuationHeader := buildHeader(title+"（续）", results, checkedAt, lowThresholdMicros)
+	header := buildHeader(title, results, checkedAt, lowThresholdMicros, usdToCNYMicros)
+	continuationHeader := buildHeader(title+"（续）", results, checkedAt, lowThresholdMicros, usdToCNYMicros)
 	footer := buildConsumptionFooter(consumption, checkedAt)
 	if len(results) == 0 {
 		return []string{strings.TrimSpace(header + "\n暂无已配置的账号。\n\n" + footer)}
@@ -32,7 +32,7 @@ func BuildMessages(platform model.Platform, results []model.AccountResult, check
 				result.Balances[index].YesterdayConsumptionMicros = 0
 			}
 		}
-		blocks = append(blocks, buildAccountBlock(platform, result, lowThresholdMicros))
+		blocks = append(blocks, buildAccountBlock(platform, result, lowThresholdMicros, usdToCNYMicros))
 	}
 	messages := make([]string, 0, 1)
 	current := header
@@ -82,12 +82,12 @@ func shouldIncludeYesterday(checkedAt time.Time) bool {
 	}
 }
 
-func buildHeader(title string, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros int64) string {
+func buildHeader(title string, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros, usdToCNYMicros int64) string {
 	counts := map[model.Health]int{}
 	totals := map[model.Currency]int64{}
 	keys := 0
 	for _, result := range results {
-		counts[result.Health(lowThresholdMicros)]++
+		counts[result.Health(lowThresholdMicros, usdToCNYMicros)]++
 		keys += result.KeyCount
 		for _, item := range result.Balances {
 			if item.Current != nil {
@@ -109,6 +109,7 @@ func buildHeader(title string, results []model.AccountResult, checkedAt time.Tim
 		statusParts = append(statusParts, fmt.Sprintf("⚠️ %d", counts[model.HealthError]))
 	}
 	threshold := strings.TrimSuffix(strings.TrimRight(model.Decimal(lowThresholdMicros), "0"), ".")
+	rate := strings.TrimSuffix(strings.TrimRight(model.Decimal(usdToCNYMicros), "0"), ".")
 
 	var builder strings.Builder
 	_, _ = fmt.Fprintf(&builder, `%s
@@ -119,11 +120,11 @@ func buildHeader(title string, results []model.AccountResult, checkedAt time.Tim
 	for _, currency := range slices.Sorted(maps.Keys(totals)) {
 		_, _ = fmt.Fprintf(&builder, "> %s 可用合计：**%s**\n", currency, model.FormatCompact(currency, totals[currency]))
 	}
-	_, _ = fmt.Fprintf(&builder, "> 低余额阈值：%s（各币种同数值）\n\n", threshold)
+	_, _ = fmt.Fprintf(&builder, "> 低余额阈值：CNY %s\n> 汇率：人民币 %s:1 美元\n\n", threshold, rate)
 	return builder.String()
 }
 
-func buildAccountBlock(platform model.Platform, result model.AccountResult, lowThresholdMicros int64) string {
+func buildAccountBlock(platform model.Platform, result model.AccountResult, lowThresholdMicros, usdToCNYMicros int64) string {
 	var builder strings.Builder
 	_, _ = fmt.Fprintf(&builder, "### #%d %s\n", result.AccountID, markdownText(result.Name))
 	if remark := strings.TrimSpace(result.Remark); remark != "" {
@@ -136,7 +137,7 @@ func buildAccountBlock(platform model.Platform, result model.AccountResult, lowT
 		}
 		builder.WriteString("\n")
 	}
-	if result.Health(lowThresholdMicros) == model.HealthError {
+	if result.Health(lowThresholdMicros, usdToCNYMicros) == model.HealthError {
 		builder.WriteString("<font color=\"warning\">⚠️ 查询异常</font>\n")
 		_, _ = fmt.Fprintf(&builder, "> 错误：%s\n", markdownText(errorMessage(result.Err)))
 		writeCurrencyConsumption(&builder, result.Today, "今日估算")
@@ -145,7 +146,7 @@ func buildAccountBlock(platform model.Platform, result model.AccountResult, lowT
 		return builder.String()
 	}
 
-	builder.WriteString(statusText(result.Health(lowThresholdMicros)) + "\n")
+	builder.WriteString(statusText(result.Health(lowThresholdMicros, usdToCNYMicros)) + "\n")
 	availableLabel, cashLabel, voucherLabel := "可用", "现金", "代金券"
 	if platform == model.PlatformDeepSeek {
 		availableLabel, cashLabel, voucherLabel = "总余额", "充值", "赠金"

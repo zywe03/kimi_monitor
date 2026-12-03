@@ -19,9 +19,16 @@ type runtimeSetting struct {
 
 func (runtimeSetting) TableName() string { return "runtime_settings" }
 
+var runtimeSettingKeys = []string{
+	config.SettingInterval,
+	config.SettingLowBalance,
+	config.SettingConcurrency,
+	config.SettingUSDToCNY,
+}
+
 func (s *Store) RuntimeSettings(ctx context.Context) (map[string]string, error) {
 	var records []runtimeSetting
-	if err := s.db.WithContext(ctx).Where("key IN ?", []string{config.SettingInterval, config.SettingLowBalance, config.SettingConcurrency}).
+	if err := s.db.WithContext(ctx).Where("key IN ?", runtimeSettingKeys).
 		Find(&records).Error; err != nil {
 		return nil, fmt.Errorf("读取运行参数失败: %w", err)
 	}
@@ -32,11 +39,11 @@ func (s *Store) RuntimeSettings(ctx context.Context) (map[string]string, error) 
 	return values, nil
 }
 
-// SaveRuntimeSettings 原子保存完整的三项覆盖值，避免部分生效。
+// SaveRuntimeSettings 原子保存完整的四项覆盖值，避免部分生效。
 func (s *Store) SaveRuntimeSettings(ctx context.Context, values map[string]string) error {
 	now := time.Now().UTC().UnixMilli()
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, key := range []string{config.SettingInterval, config.SettingLowBalance, config.SettingConcurrency} {
+		for _, key := range runtimeSettingKeys {
 			value, ok := values[key]
 			if !ok {
 				return fmt.Errorf("缺少运行参数 %s", key)
@@ -61,6 +68,6 @@ func (s *Store) SaveRuntimeSettings(ctx context.Context, values map[string]strin
 }
 
 func (s *Store) ClearRuntimeSettings(ctx context.Context) error {
-	return s.db.WithContext(ctx).Where("key IN ?", []string{config.SettingInterval, config.SettingLowBalance, config.SettingConcurrency}).
+	return s.db.WithContext(ctx).Where("key IN ?", runtimeSettingKeys).
 		Delete(&runtimeSetting{}).Error
 }

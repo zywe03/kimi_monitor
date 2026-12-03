@@ -14,6 +14,9 @@ const MicrosPerUnit int64 = 1_000_000
 // MicrosPerYuan 保留旧名称，避免无关代码因金额泛化而修改。
 const MicrosPerYuan = MicrosPerUnit
 
+// DefaultUSDToCNYMicros 表示默认 1 USD = 7 CNY。
+const DefaultUSDToCNYMicros int64 = 7 * MicrosPerUnit
+
 // Platform 是受支持的上游平台，账号创建后不可修改。
 type Platform string
 
@@ -169,13 +172,13 @@ var healthRank = map[Health]int{
 	HealthError:       4,
 }
 
-func (r AccountResult) Health(lowThresholdMicros int64) Health {
+func (r AccountResult) Health(lowThresholdMicros, usdToCNYMicros int64) Health {
 	if r.Err != nil || len(r.Balances) == 0 {
 		return HealthError
 	}
 	health := HealthNormal
 	for _, item := range r.Balances {
-		candidate := item.Health(lowThresholdMicros)
+		candidate := item.Health(lowThresholdMicros, usdToCNYMicros)
 		if healthRank[candidate] > healthRank[health] {
 			health = candidate
 		}
@@ -183,22 +186,28 @@ func (r AccountResult) Health(lowThresholdMicros int64) Health {
 	return health
 }
 
-func (r BalanceResult) Health(lowThresholdMicros int64) Health {
+func (r BalanceResult) Health(lowThresholdMicros, usdToCNYMicros int64) Health {
 	if r.Current == nil {
 		return HealthError
 	}
 	if r.Current.IsAvailable != nil && !*r.Current.IsAvailable {
 		return HealthUnavailable
 	}
-	return BalanceHealth(r.Current.Balance.AvailableMicros, lowThresholdMicros)
+	return BalanceHealth(r.Currency, r.Current.Balance.AvailableMicros, lowThresholdMicros, usdToCNYMicros)
 }
 
-// BalanceHealth 对最新一次成功采样使用统一的数值预警阈值，不进行币种换算。
-func BalanceHealth(available, lowThresholdMicros int64) Health {
+// BalanceHealth 以 CNY 预警线为基准，USD 按汇率折算后精确比较。
+func BalanceHealth(currency Currency, available, lowThresholdMicros, usdToCNYMicros int64) Health {
 	if available <= 0 {
 		return HealthExhausted
 	}
-	if available <= lowThresholdMicros {
+	if currency == CurrencyUSD {
+		converted := new(big.Int).Mul(big.NewInt(available), big.NewInt(usdToCNYMicros))
+		threshold := new(big.Int).Mul(big.NewInt(lowThresholdMicros), big.NewInt(MicrosPerUnit))
+		if converted.Cmp(threshold) <= 0 {
+			return HealthLow
+		}
+	} else if available <= lowThresholdMicros {
 		return HealthLow
 	}
 	return HealthNormal

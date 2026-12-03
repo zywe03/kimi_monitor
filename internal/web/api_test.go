@@ -183,6 +183,7 @@ type testOverview struct {
 	Accounts        []testAccountView `json:"accounts"`
 	Totals          []testTotalView   `json:"totals"`
 	Threshold       string            `json:"threshold"`
+	USDToCNY        string            `json:"usd_cny_rate"`
 	IntervalSeconds int64             `json:"interval_seconds"`
 	Estimated       bool              `json:"estimated"`
 	Source          string            `json:"source"`
@@ -455,6 +456,35 @@ type testConsumption struct {
 	Rows      []testConsumptionRow `json:"rows"`
 }
 
+func TestOverviewConvertsUSDForLowBalance(t *testing.T) {
+	h := newConsoleHarness(t)
+	accountID := h.createAccount(model.PlatformDeepSeek, "USD account", "")
+	keyID := h.createKey(accountID, "ds-TESTconsole123456", "")
+	batch := model.BalanceBatch{Balances: []model.CurrencyBalance{{
+		Currency: model.CurrencyUSD,
+		Balance:  model.Balance{AvailableMicros: 4_000_000},
+	}}}
+	if _, err := h.db.RecordSuccess(t.Context(), accountID, &keyID, time.Now(), batch); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		rate   string
+		status string
+	}{
+		{rate: "3", status: string(model.HealthNormal)},
+		{rate: "2", status: string(model.HealthLow)},
+	} {
+		body := fmt.Sprintf(`{"interval_seconds":120,"low_balance":"10","concurrency":3,"usd_cny_rate":%q}`, test.rate)
+		h.call(http.MethodPut, "/api/settings/monitor", body, http.StatusNoContent)
+		overview := h.overview("?platform=deepseek")
+		account := findTestAccount(t, overview, accountID)
+		if account.Status != test.status || overview.USDToCNY != test.rate+".000000" {
+			t.Fatalf("汇率 %s 下概览状态 = %s，期望 %s；metadata = %+v", test.rate, account.Status, test.status, overview)
+		}
+		requireDecimalPointer(t, account.Balances[0].Available, "4.000000")
+	}
+}
+
 func TestConsumptionMetadataCSVAndArchivedKeyHistory(t *testing.T) {
 	h := newConsoleHarness(t)
 	accountID := h.createAccount(model.PlatformKimi, "Kimi primary", "=signed, value")
@@ -554,6 +584,7 @@ type testMonitorSettings struct {
 	IntervalSeconds int64             `json:"interval_seconds"`
 	LowBalance      string            `json:"low_balance"`
 	Concurrency     int               `json:"concurrency"`
+	USDToCNY        string            `json:"usd_cny_rate"`
 	Sources         map[string]string `json:"sources"`
 }
 
@@ -565,24 +596,24 @@ func (h *consoleHarness) monitorSettings() testMonitorSettings {
 	return response
 }
 
-func requireMonitorSettings(t *testing.T, got testMonitorSettings, interval int64, lowBalance string, concurrency int, source string) {
+func requireMonitorSettings(t *testing.T, got testMonitorSettings, interval int64, lowBalance string, concurrency int, usdToCNY, source string) {
 	t.Helper()
-	if got.IntervalSeconds != interval || got.LowBalance != lowBalance || got.Concurrency != concurrency ||
-		got.Sources["interval"] != source || got.Sources["low_balance"] != source || got.Sources["concurrency"] != source {
-		t.Fatalf("monitor settings = %+v, want interval=%d low_balance=%s concurrency=%d source=%s", got, interval, lowBalance, concurrency, source)
+	if got.IntervalSeconds != interval || got.LowBalance != lowBalance || got.Concurrency != concurrency || got.USDToCNY != usdToCNY ||
+		got.Sources["interval"] != source || got.Sources["low_balance"] != source || got.Sources["concurrency"] != source || got.Sources["usd_cny_rate"] != source {
+		t.Fatalf("monitor settings = %+v, want interval=%d low_balance=%s concurrency=%d usd_cny_rate=%s source=%s", got, interval, lowBalance, concurrency, usdToCNY, source)
 	}
 }
 
 func TestMonitorSettingsLifecycle(t *testing.T) {
 	h := newConsoleHarness(t)
 	fallback := h.monitorSettings()
-	requireMonitorSettings(t, fallback, 120, "12.345678", 3, settings.SourceConfig)
+	requireMonitorSettings(t, fallback, 120, "12.345678", 3, "7.000000", settings.SourceConfig)
 
-	h.call(http.MethodPut, "/api/settings/monitor", `{"interval_seconds":45,"low_balance":"9.000001","concurrency":7}`, http.StatusNoContent)
+	h.call(http.MethodPut, "/api/settings/monitor", `{"interval_seconds":45,"low_balance":"9.000001","concurrency":7,"usd_cny_rate":"7.25"}`, http.StatusNoContent)
 	saved := h.monitorSettings()
-	requireMonitorSettings(t, saved, 45, "9.000001", 7, settings.SourceDatabase)
+	requireMonitorSettings(t, saved, 45, "9.000001", 7, "7.250000", settings.SourceDatabase)
 	current := h.manager.Current()
-	if current.Interval != 45*time.Second || current.LowBalanceMicros != 9_000_001 || current.Concurrency != 7 {
+	if current.Interval != 45*time.Second || current.LowBalanceMicros != 9_000_001 || current.Concurrency != 7 || current.USDToCNYMicros != 7_250_000 {
 		t.Fatalf("saved settings not active in manager: %+v", current)
 	}
 	persisted, err := h.db.RuntimeSettings(t.Context())
@@ -593,25 +624,29 @@ func TestMonitorSettingsLifecycle(t *testing.T) {
 		config.SettingInterval:    "45s",
 		config.SettingLowBalance:  "9.000001",
 		config.SettingConcurrency: "7",
+		config.SettingUSDToCNY:    "7.250000",
 	}
 	if !maps.Equal(persisted, wantPersisted) {
 		t.Fatalf("persisted settings = %v, want %v", persisted, wantPersisted)
 	}
 	overview := h.overview("")
-	if overview.IntervalSeconds != 45 || overview.Threshold != "9.000001" {
+	if overview.IntervalSeconds != 45 || overview.Threshold != "9.000001" || overview.USDToCNY != "7.250000" {
 		t.Fatalf("overview did not use saved settings: %+v", overview)
 	}
 
 	for _, body := range []string{
 		`{}`,
-		`{"interval_seconds":0,"low_balance":"1","concurrency":2}`,
-		`{"interval_seconds":30,"low_balance":"-0.000001","concurrency":2}`,
-		`{"interval_seconds":30,"low_balance":"1.0000001","concurrency":2}`,
-		`{"interval_seconds":30,"low_balance":"1","concurrency":0}`,
+		`{"interval_seconds":0,"low_balance":"1","concurrency":2,"usd_cny_rate":"7"}`,
+		`{"interval_seconds":30,"low_balance":"-0.000001","concurrency":2,"usd_cny_rate":"7"}`,
+		`{"interval_seconds":30,"low_balance":"1.0000001","concurrency":2,"usd_cny_rate":"7"}`,
+		`{"interval_seconds":30,"low_balance":"1","concurrency":0,"usd_cny_rate":"7"}`,
+		`{"interval_seconds":30,"low_balance":"1","concurrency":2,"usd_cny_rate":"0"}`,
+		`{"interval_seconds":30,"low_balance":"1","concurrency":2,"usd_cny_rate":"-1"}`,
+		`{"interval_seconds":30,"low_balance":"1","concurrency":2,"usd_cny_rate":"7.0000001"}`,
 	} {
 		h.call(http.MethodPut, "/api/settings/monitor", body, http.StatusBadRequest)
 		if got := h.monitorSettings(); got.IntervalSeconds != saved.IntervalSeconds || got.LowBalance != saved.LowBalance ||
-			got.Concurrency != saved.Concurrency || !maps.Equal(got.Sources, saved.Sources) {
+			got.Concurrency != saved.Concurrency || got.USDToCNY != saved.USDToCNY || !maps.Equal(got.Sources, saved.Sources) {
 			t.Fatalf("invalid settings %s changed values to %+v", body, got)
 		}
 		after, err := h.db.RuntimeSettings(t.Context())
@@ -624,9 +659,9 @@ func TestMonitorSettingsLifecycle(t *testing.T) {
 	}
 
 	h.call(http.MethodDelete, "/api/settings/monitor", "", http.StatusNoContent)
-	requireMonitorSettings(t, h.monitorSettings(), 120, "12.345678", 3, settings.SourceConfig)
+	requireMonitorSettings(t, h.monitorSettings(), 120, "12.345678", 3, "7.000000", settings.SourceConfig)
 	current = h.manager.Current()
-	if current.Interval != 2*time.Minute || current.LowBalanceMicros != 12_345_678 || current.Concurrency != 3 {
+	if current.Interval != 2*time.Minute || current.LowBalanceMicros != 12_345_678 || current.Concurrency != 3 || current.USDToCNYMicros != 7_000_000 {
 		t.Fatalf("clear did not restore YAML settings: %+v", current)
 	}
 	persisted, err = h.db.RuntimeSettings(t.Context())
@@ -637,7 +672,7 @@ func TestMonitorSettingsLifecycle(t *testing.T) {
 		t.Fatalf("clear left runtime settings: %v", persisted)
 	}
 	overview = h.overview("")
-	if overview.IntervalSeconds != 120 || overview.Threshold != "12.345678" {
+	if overview.IntervalSeconds != 120 || overview.Threshold != "12.345678" || overview.USDToCNY != "7.000000" {
 		t.Fatalf("overview did not restore YAML settings: %+v", overview)
 	}
 }

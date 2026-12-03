@@ -8,7 +8,8 @@ import NoteLine from "../components/NoteLine.vue";
 import PageHead from "../components/PageHead.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import { api } from "../lib/api";
-import { intervalLabel } from "../lib/format";
+import { setUSDCNYRate } from "../lib/exchange";
+import { decimalShort, intervalLabel } from "../lib/format";
 import { notify } from "../lib/toast";
 import type { MonitorSettings, WebhookSettings } from "../lib/types";
 
@@ -21,6 +22,7 @@ const loadError = ref("");
 const intervalSeconds = ref(600);
 const lowBalance = ref("10.000000");
 const concurrency = ref(4);
+const usdToCNY = ref("7.000000");
 const monitorBusy = ref(false);
 const monitorError = ref("");
 const monitorResetOpen = ref(false);
@@ -56,6 +58,8 @@ async function load() {
     intervalSeconds.value = monitorData.interval_seconds;
     lowBalance.value = monitorData.low_balance;
     concurrency.value = monitorData.concurrency;
+    usdToCNY.value = monitorData.usd_cny_rate;
+    setUSDCNYRate(monitorData.usd_cny_rate);
   } catch (failure) {
     loadError.value = (failure as Error).message;
   } finally {
@@ -71,11 +75,19 @@ async function saveMonitor() {
     if (!Number.isInteger(intervalSeconds.value) || intervalSeconds.value <= 0) throw new Error("查询间隔必须是大于 0 的整数秒数。");
     if (!Number.isInteger(concurrency.value) || concurrency.value <= 0) throw new Error("并发数必须是正整数。");
     if (!/^\d+(?:\.\d{1,6})?$/.test(lowBalance.value.trim())) throw new Error("low_balance 必须是非负金额，最多六位小数。");
+    const rate = usdToCNY.value.trim();
+    if (!/^\d+(?:\.\d{1,6})?$/.test(rate) || Number(rate) <= 0) throw new Error("usd_cny_rate 必须是大于 0 的汇率，最多六位小数。");
     await api("/api/settings/monitor", {
       method: "PUT",
-      data: { interval_seconds: intervalSeconds.value, low_balance: lowBalance.value.trim(), concurrency: concurrency.value },
+      data: {
+        interval_seconds: intervalSeconds.value,
+        low_balance: lowBalance.value.trim(),
+        concurrency: concurrency.value,
+        usd_cny_rate: rate,
+      },
     });
-    notify("监控参数已保存；间隔计时器已更新，并发和阈值从下一轮生效。");
+    setUSDCNYRate(rate);
+    notify("监控参数已保存；间隔计时器已更新，并发、阈值和汇率从下一轮生效。");
     await load();
   } catch (failure) {
     monitorError.value = (failure as Error).message;
@@ -149,8 +161,11 @@ async function clearWebhook() {
           <FormField label="查询间隔（秒）" :hint="'当前来源：' + sourceName[monitor.sources.interval] + '；例如 600 表示 10 分钟。'">
             <template #default="{ id, hintId }"><input :id="id" v-model.number="intervalSeconds" type="number" min="1" step="1" required :aria-describedby="hintId"></template>
           </FormField>
-          <FormField label="低余额预警线 low_balance" :hint="'当前来源：' + sourceName[monitor.sources.low_balance] + '；各币种按相同数值比较，不做汇率换算。'">
+          <FormField label="低余额预警线 low_balance（CNY）" :hint="'当前来源：' + sourceName[monitor.sources.low_balance] + '；USD 余额先按汇率折算为 CNY，再与此预警线比较。'">
             <template #default="{ id, hintId }"><input :id="id" v-model="lowBalance" inputmode="decimal" required :aria-describedby="hintId"></template>
+          </FormField>
+          <FormField label="USD/CNY 汇率 usd_cny_rate" :hint="'当前来源：' + sourceName[monitor.sources.usd_cny_rate] + '；人民币 ' + (decimalShort(usdToCNY) || '…') + ':1 美元，必须大于 0，最多六位小数。'">
+            <template #default="{ id, hintId }"><input :id="id" v-model="usdToCNY" inputmode="decimal" required :aria-describedby="hintId"></template>
           </FormField>
           <FormField label="全局账号并发 concurrency" :hint="'当前来源：' + sourceName[monitor.sources.concurrency] + '；限制两个平台合计的账号任务数。'">
             <template #default="{ id, hintId }"><input :id="id" v-model.number="concurrency" type="number" min="1" step="1" required :aria-describedby="hintId"></template>
@@ -161,7 +176,7 @@ async function clearWebhook() {
             <button v-if="monitorCustomized" type="button" class="btn" :disabled="monitorBusy" @click="monitorResetOpen = true">恢复配置文件默认值</button>
           </div>
         </form>
-        <p class="small settings-current">当前每 {{ intervalLabel(monitor.interval_seconds) }} 查询一次，预警线 {{ monitor.low_balance }}，账号并发 {{ monitor.concurrency }}。</p>
+        <p class="small settings-current">当前每 {{ intervalLabel(monitor.interval_seconds) }} 查询一次，预警线 {{ monitor.low_balance }} CNY，账号并发 {{ monitor.concurrency }}，汇率 人民币 {{ decimalShort(monitor.usd_cny_rate) }}:1 美元。</p>
       </div>
     </section>
 
@@ -192,7 +207,7 @@ async function clearWebhook() {
   </div>
 
   <ModalDialog :open="monitorResetOpen" title="恢复 YAML 监控参数？" :busy="monitorBusy" @close="monitorResetOpen = false">
-    <p class="dialog-help">将清除三项数据库覆盖，并立即按配置文件中的兜底值重新调度。</p>
+    <p class="dialog-help">将清除四项数据库覆盖，并立即按配置文件中的兜底值重新调度。</p>
     <div class="form-footer"><button type="button" class="btn" @click="monitorResetOpen = false">取消</button><button type="button" class="btn primary" @click="clearMonitor">确认恢复</button></div>
   </ModalDialog>
 

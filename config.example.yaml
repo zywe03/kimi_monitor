@@ -13,8 +13,11 @@ security:
 monitor:
   # 以下为数据库无覆盖记录时的 YAML 兜底值。
   interval: "10m"
+  # CNY 低余额预警线；USD 先按下方汇率折算为 CNY 再比较。
   low_balance: 10
   concurrency: 4
+  # 人民币 7:1 美元，即 1 USD = 7 CNY；必须大于 0，最多六位小数。
+  usd_cny_rate: 7
 
 wecom:
   # 可留空，稍后在控制台添加。界面有配置时优先使用界面配置。

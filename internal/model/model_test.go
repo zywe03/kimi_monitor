@@ -74,7 +74,7 @@ func TestHealthAndChangeAreIndependent(t *testing.T) {
 		Current:  current,
 		Previous: previous,
 	}
-	if got := result.Health(10_000_000); got != HealthLow {
+	if got := result.Health(10_000_000, DefaultUSDToCNYMicros); got != HealthLow {
 		t.Fatalf("低余额状态 = %s，期望 %s", got, HealthLow)
 	}
 	if got := result.Change(); got != ChangeConsumption {
@@ -85,13 +85,13 @@ func TestHealthAndChangeAreIndependent(t *testing.T) {
 	if got := result.Change(); got != ChangeReplenished {
 		t.Fatalf("补充后仍低于预警线时变动 = %s，期望 %s", got, ChangeReplenished)
 	}
-	if got := result.Health(10_000_000); got != HealthLow {
+	if got := result.Health(10_000_000, DefaultUSDToCNYMicros); got != HealthLow {
 		t.Fatalf("补充后仍应预警，实际状态 = %s", got)
 	}
 
 	result.Previous = &Snapshot{Balance: Balance{AvailableMicros: -3_000_000}}
 	result.Current = &Snapshot{Balance: Balance{AvailableMicros: 0}}
-	if got := result.Health(10_000_000); got != HealthExhausted {
+	if got := result.Health(10_000_000, DefaultUSDToCNYMicros); got != HealthExhausted {
 		t.Fatalf("零余额状态 = %s，期望 %s", got, HealthExhausted)
 	}
 	if got := result.Change(); got != ChangeReplenished {
@@ -102,12 +102,39 @@ func TestHealthAndChangeAreIndependent(t *testing.T) {
 		Balances: []BalanceResult{result},
 		Err:      errors.New("查询失败"),
 	}
-	if got := account.Health(10_000_000); got != HealthError {
+	if got := account.Health(10_000_000, DefaultUSDToCNYMicros); got != HealthError {
 		t.Fatalf("查询异常应优先于余额状态，实际 = %s", got)
 	}
 	result.Current = nil
 	if got := result.Change(); got != ChangeUnavailable {
 		t.Fatalf("没有当前快照不应产生环比，实际 = %s", got)
+	}
+}
+
+func TestBalanceHealthConvertsUSDToCNY(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name      string
+		available int64
+		rate      int64
+		want      Health
+	}{
+		{name: "低于默认汇率预警线", available: 1_000_000, rate: DefaultUSDToCNYMicros, want: HealthLow},
+		{name: "高于默认汇率预警线", available: 2_000_000, rate: DefaultUSDToCNYMicros, want: HealthNormal},
+		{name: "自定义汇率边界", available: 1_250_000, rate: 8_000_000, want: HealthLow},
+		{name: "微单位精度", available: 1_250_001, rate: 8_000_000, want: HealthNormal},
+		{name: "欠费不受汇率影响", available: -1, rate: 8_000_000, want: HealthExhausted},
+		{name: "乘法不溢出", available: 1<<63 - 1, rate: 1<<63 - 1, want: HealthNormal},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := BalanceHealth(CurrencyUSD, test.available, 10_000_000, test.rate); got != test.want {
+				t.Fatalf("USD 状态 = %s，期望 %s", got, test.want)
+			}
+		})
+	}
+	if got := BalanceHealth(CurrencyCNY, 8_000_000, 10_000_000, 8_000_000); got != HealthLow {
+		t.Fatalf("CNY 不应重复换算，状态 = %s", got)
 	}
 }
 
@@ -144,7 +171,7 @@ func TestAccountHealthAndCompactCurrencyFormat(t *testing.T) {
 			},
 		},
 	}}
-	if got := account.Health(10_000_000); got != HealthUnavailable {
+	if got := account.Health(10_000_000, DefaultUSDToCNYMicros); got != HealthUnavailable {
 		t.Fatalf("平台不可用应优先于余额状态，实际 = %s", got)
 	}
 	if got := FormatCompact(CurrencyCNY, 433256_456_100); got != "¥433,256.4561" {

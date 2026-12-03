@@ -31,6 +31,7 @@ monitor:
   interval: 10m
   low_balance: 12.5
   concurrency: 3
+  usd_cny_rate: 7.25
 wecom:
   webhook_url: "https://example.invalid/webhook"
 `, 0o600)
@@ -48,8 +49,8 @@ wecom:
 	if config.Monitor.Interval.Duration != 10*time.Minute || config.Monitor.Concurrency != 3 {
 		t.Fatalf("监控配置解析错误: %+v", config.Monitor)
 	}
-	if config.LowBalanceMicros() != 12_500_000 {
-		t.Fatalf("预警线 = %d，期望 12500000", config.LowBalanceMicros())
+	if config.LowBalanceMicros() != 12_500_000 || config.USDToCNYMicros() != 7_250_000 {
+		t.Fatalf("预警线或汇率 = %d / %d，期望 12500000 / 7250000", config.LowBalanceMicros(), config.USDToCNYMicros())
 	}
 	if len(config.Warnings) != 1 || !strings.Contains(config.Warnings[0], "api_base_url") {
 		t.Fatalf("旧官方 API 地址应产生弃用警告: %v", config.Warnings)
@@ -63,7 +64,8 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.Monitor.Interval.Duration != 10*time.Minute || config.Monitor.Concurrency != 4 || config.LowBalanceMicros() != 10_000_000 {
+	if config.Monitor.Interval.Duration != 10*time.Minute || config.Monitor.Concurrency != 4 || config.LowBalanceMicros() != 10_000_000 ||
+		config.USDToCNYMicros() != 7_000_000 {
 		t.Fatalf("默认监控配置错误: %+v", config.Monitor)
 	}
 	if config.Kimi.APIBaseURL != "" {
@@ -117,6 +119,24 @@ func TestLoadRejectsUnsafeOrInvalidConfig(t *testing.T) {
 			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  concurrency: 0\n",
 			mode:     0o600,
 			contains: "必须大于 0",
+		},
+		{
+			name:     "零汇率",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  usd_cny_rate: 0\n",
+			mode:     0o600,
+			contains: "usd_cny_rate 必须大于 0",
+		},
+		{
+			name:     "负汇率",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  usd_cny_rate: -1\n",
+			mode:     0o600,
+			contains: "usd_cny_rate 必须大于 0",
+		},
+		{
+			name:     "汇率精度过高",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  usd_cny_rate: 7.0000001\n",
+			mode:     0o600,
+			contains: "小数精度超过 6 位",
 		},
 		{
 			name:     "自定义旧 API 地址",

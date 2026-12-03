@@ -6,10 +6,10 @@ BalanceScope 是一个使用 Go 和 Vue 编写的 AI 平台余额监控服务。
 
 - **平台分类**：Kimi、DeepSeek 的账号、余额、消耗估算、每日明细、CSV 和通知历史相互隔离。
 - **同账号多 Key**：一个账号可绑定多个 API Key；正常一轮只查询一次，失败时依次尝试备用 Key，余额不会因 Key 数重复汇总。
-- **多币种**：DeepSeek 的 CNY、USD 分别保存、计算和展示，不跨币种求和或隐式换算汇率。
+- **多币种**：DeepSeek 的 CNY、USD 分别保存、计算和展示，不跨币种求和；仅低余额判断将 USD 按可配置汇率折算为 CNY。
 - **消耗估算**：两个平台均按同账号、同币种相邻成功快照的下降量估算，明确标记为非官方账单。
 - **账号管理**：控制台支持账号与 Key 的新增、编辑、启停、移动、归并和归档；归档清除凭据密文但保留历史。
-- **运行参数**：控制台可调整查询间隔、`low_balance` 和全局 `concurrency`，数据库优先、YAML 逐项兜底，无需重启。
+- **运行参数**：控制台可调整查询间隔、CNY `low_balance`、全局 `concurrency` 和 `usd_cny_rate`，数据库优先、YAML 逐项兜底，无需重启。
 - **安全**：API Key 使用 AES-256-GCM 加密；去重使用独立派生密钥的 HMAC-SHA256；接口只返回打码名称。
 - **控制台**：Gin + Vue，支持本地密码和 authentik OIDC，静态资源随 Go 二进制嵌入。
 - **企业微信**：按平台生成报告，按完整账号块拆分，单段不超过 4096 字节；保留实际发送成功的原文。
@@ -71,6 +71,7 @@ monitor:
   interval: "10m"
   low_balance: 10
   concurrency: 4
+  usd_cny_rate: 7
 
 wecom:
   webhook_url: ""
@@ -87,8 +88,9 @@ web:
 | `security.master_key` | 是 | 无 | 32 字节主密钥的 Base64 或十六进制表示 |
 | `database.dsn` | 是 | 无 | 已存在且可写的 PostgreSQL DSN |
 | `monitor.interval` | 否 | `10m` | YAML 查询间隔兜底值，Go duration 格式 |
-| `monitor.low_balance` | 否 | `10` | 各币种使用相同数值分别预警，不做汇率换算 |
+| `monitor.low_balance` | 否 | `10` | CNY 低余额预警线；USD 按汇率折算为 CNY 后比较 |
 | `monitor.concurrency` | 否 | `4` | Kimi、DeepSeek 合计的账号任务并发上限 |
+| `monitor.usd_cny_rate` | 否 | `7` | 人民币 7:1 美元，即 1 USD = 7 CNY；大于 0，最多六位小数 |
 | `wecom.webhook_url` | 否 | 无 | 默认机器人地址，控制台数据库覆盖值优先 |
 | `web.listen` | 否 | `127.0.0.1:8080` | 管理控制台监听地址 |
 
@@ -152,11 +154,11 @@ psql -v ON_ERROR_STOP=1 \
 ### 平台与账号
 
 - 概览、账号与 Key、每日明细使用可分享的 hash 链接，例如 `#overview?platform=deepseek`；缺少平台参数的旧链接默认打开 Kimi。
-- **监控概览**按账号展示状态、Key 数、最近采集和各币种余额；汇总直接使用后端分币种 `totals`，不在浏览器跨币种相加。
+- **监控概览**按账号展示状态、Key 数、最近采集和各币种余额；账号卡片可选择每行 1–3 张并记住浏览器偏好，窄屏自动使用单列。汇总直接使用后端分币种 `totals`，不在浏览器跨币种相加。
 - **账号与 Key**支持同账号多 Key、启停、移动、归并和归档。归档不再级联删除历史；重新使用已归档 Key 前需由管理员处理旧记录。
 - **每日明细**按北京时间、账号和币种展示估算；起止日期均包含，最多 366 天。无成功采样为 `NULL`/CSV 留空，有采样但未观察到下降为 0。
 - CSV 文件名包含平台与 `consumption-estimate`，金额保留精确十进制字符串，用户文本继续防护电子表格公式注入。
-- **系统设置**显示三项运行参数的来源，可保存数据库覆盖或恢复 YAML。interval 等待期间会重置 timer，concurrency 和 low_balance 从下一轮生效；YAML 文件本身不热加载。
+- **系统设置**显示四项运行参数的来源，可保存数据库覆盖或恢复 YAML。interval 等待期间会重置 timer，concurrency、low_balance 和 usd_cny_rate 从下一轮生效；YAML 文件本身不热加载。顶栏展示当前 USD/CNY 汇率。
 - Webhook 仍是独立的全局设置，下一轮推送读取最新值；已保存的地址和密钥不会通过 GET 回显。
 
 ### authentik OIDC
@@ -226,7 +228,8 @@ DeepSeek 的 `is_available=false` 是有效业务状态，余额仍原样保存�
 > 账号：1 ｜ Key：2
 > 状态：🟢 1
 > CNY 可用合计：**¥3,024.23**
-> 低余额阈值：400（各币种同数值）
+> 低余额阈值：CNY 400
+> 汇率：人民币 7:1 美元
 
 ### #1 生产账号
 > 备注：主账号
@@ -277,7 +280,7 @@ RHEL 系发行版通常使用 `/etc/supervisord.d/balancescope.ini`。模板设�
 - `accounts`：不可变平台、名称、备注、启停、归档和归并目标。
 - `tokens`：Key 的账号归属、打码名称、备注、全局唯一 HMAC 摘要、可加密的密文和归档状态。
 - `balance_records`：永久账号归属、可空来源 Key、采集时间、币种、整数微单位余额、可选 `is_available` 和错误。失败不写零余额。
-- `runtime_settings`：三项全局运行参数的数据库覆盖值。
+- `runtime_settings`：四项全局运行参数的数据库覆盖值。
 - `webhook_settings`：加密后的全局机器人覆盖地址。
 - `notification_parts`：平台、全局批次、分片序号和实际发送原文。
 

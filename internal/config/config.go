@@ -33,6 +33,7 @@ const (
 	SettingInterval    = "monitor.interval"
 	SettingLowBalance  = "monitor.low_balance"
 	SettingConcurrency = "monitor.concurrency"
+	SettingUSDToCNY    = "monitor.usd_cny_rate"
 
 	LegacyKimiAPIBaseURL = "https://api.moonshot.cn"
 )
@@ -81,6 +82,7 @@ type Config struct {
 		Interval    Duration `yaml:"interval"`
 		LowBalance  Amount   `yaml:"low_balance"`
 		Concurrency int      `yaml:"concurrency"`
+		USDToCNY    Amount   `yaml:"usd_cny_rate"`
 	} `yaml:"monitor"`
 	WeCom struct {
 		WebhookURL string `yaml:"webhook_url"`
@@ -90,6 +92,7 @@ type Config struct {
 	SourcePath       string   `yaml:"-"`
 	Warnings         []string `yaml:"-"`
 	lowBalanceMicros int64
+	usdToCNYMicros   int64
 }
 
 // Default 返回所有可选配置的默认值。
@@ -98,13 +101,19 @@ func Default() Config {
 	config.Monitor.Interval = Duration{Duration: 10 * time.Minute}
 	config.Monitor.LowBalance = "10"
 	config.Monitor.Concurrency = 4
+	config.Monitor.USDToCNY = Amount(model.Decimal(model.DefaultUSDToCNYMicros))
 	config.Web.Listen = "127.0.0.1:8080"
 	return config
 }
 
-// LowBalanceMicros 返回加载时已验证的低余额预警线。
+// LowBalanceMicros 返回加载时已验证的 CNY 低余额预警线。
 func (c Config) LowBalanceMicros() int64 {
 	return c.lowBalanceMicros
+}
+
+// USDToCNYMicros 返回加载时已验证的 1 USD 对应 CNY 汇率。
+func (c Config) USDToCNYMicros() int64 {
+	return c.usdToCNYMicros
 }
 
 // Load 严格解析 YAML，拒绝未知字段，并验证 DSN 和监控参数。
@@ -171,6 +180,14 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("monitor.low_balance 不能为负数")
 	}
 	config.lowBalanceMicros = lowBalanceMicros
+	usdToCNYMicros, err := model.ParseMicros(string(config.Monitor.USDToCNY))
+	if err != nil {
+		return Config{}, fmt.Errorf("解析 monitor.usd_cny_rate 失败: %w", err)
+	}
+	if usdToCNYMicros <= 0 {
+		return Config{}, fmt.Errorf("monitor.usd_cny_rate 必须大于 0")
+	}
+	config.usdToCNYMicros = usdToCNYMicros
 	if config.Web.Enabled {
 		if err := config.Web.Validate(); err != nil {
 			return Config{}, err

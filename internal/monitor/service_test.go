@@ -271,7 +271,7 @@ func TestBuildReportUsesBeijingConsumptionWindows(t *testing.T) {
 					}},
 				},
 			}
-			messages, err := service.BuildReport(t.Context(), model.PlatformKimi, results, testCase.checkedAt, 10_000_000)
+			messages, err := service.BuildReport(t.Context(), model.PlatformKimi, results, testCase.checkedAt, 10_000_000, model.DefaultUSDToCNYMicros)
 			if err != nil || len(messages) != 1 {
 				t.Fatalf("生成报告失败: %v, %d", err, len(messages))
 			}
@@ -327,7 +327,7 @@ func TestBuildReportSeparatesCurrencies(t *testing.T) {
 			},
 		},
 	}
-	messages, err := service.BuildReport(t.Context(), model.PlatformDeepSeek, []model.AccountResult{result}, time.Date(2026, 11, 24, 9, 0, 0, 0, config.CST()), 10_000_000)
+	messages, err := service.BuildReport(t.Context(), model.PlatformDeepSeek, []model.AccountResult{result}, time.Date(2026, 11, 24, 9, 0, 0, 0, config.CST()), 10_000_000, model.DefaultUSDToCNYMicros)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,13 +366,13 @@ func TestStrictBalanceTransitions(t *testing.T) {
 			t.Fatalf("第 %d 轮失败: %v, %+v", i+1, err, results)
 		}
 		result := results[0]
-		if got := result.Health(10_000_000); got != want.health {
+		if got := result.Health(10_000_000, model.DefaultUSDToCNYMicros); got != want.health {
 			t.Errorf("第 %d 轮状态 = %s，期望 %s", i+1, got, want.health)
 		}
 		if got := result.Balances[0].Change(); got != want.change {
 			t.Errorf("第 %d 轮变动 = %s，期望 %s", i+1, got, want.change)
 		}
-		messages := BuildMessages(model.PlatformKimi, results, currentTime, 10_000_000, model.ConsumptionSummary{})
+		messages := BuildMessages(model.PlatformKimi, results, currentTime, 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})
 		if i == 5 && !strings.Contains(messages[0], "仍不可用") {
 			t.Errorf("负余额增加时应保留不可用提示: %s", messages[0])
 		}
@@ -408,6 +408,27 @@ func TestFailureUsesLastSuccessfulSnapshot(t *testing.T) {
 	}
 }
 
+func TestBuildMessagesUsesUSDExchangeRate(t *testing.T) {
+	t.Parallel()
+	result := model.AccountResult{
+		AccountID: 1,
+		Platform:  model.PlatformDeepSeek,
+		Name:      "美元账号",
+		Balances: []model.BalanceResult{{
+			Currency: model.CurrencyUSD,
+			Current:  &model.Snapshot{Balance: model.Balance{AvailableMicros: 4_000_000}},
+		}},
+	}
+	normal := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, 3_000_000, model.ConsumptionSummary{})[0]
+	if !strings.Contains(normal, "🟢 正常") || !strings.Contains(normal, "汇率：人民币 3:1 美元") {
+		t.Fatalf("折算余额高于预警线时不应预警: %s", normal)
+	}
+	low := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, 2_000_000, model.ConsumptionSummary{})[0]
+	if !strings.Contains(low, "🟡 余额不足") || !strings.Contains(low, "汇率：人民币 2:1 美元") {
+		t.Fatalf("USD 折算后应触发低余额预警: %s", low)
+	}
+}
+
 func TestReportSplitsWithoutBreakingAccountBlocks(t *testing.T) {
 	t.Parallel()
 	results := make([]model.AccountResult, 80)
@@ -430,7 +451,7 @@ func TestReportSplitsWithoutBreakingAccountBlocks(t *testing.T) {
 			}},
 		}
 	}
-	messages := BuildMessages(model.PlatformKimi, results, time.Now(), 10_000_000, model.ConsumptionSummary{})
+	messages := BuildMessages(model.PlatformKimi, results, time.Now(), 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})
 	if len(messages) < 2 {
 		t.Fatal("大量账号应自动拆分企业微信消息")
 	}
@@ -471,7 +492,7 @@ func TestReportEscapesTextAndShowsUnavailable(t *testing.T) {
 			},
 		}},
 	}
-	message := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, model.ConsumptionSummary{})[0]
+	message := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})[0]
 	for _, expected := range []string{"生产 &lt;主账号&gt;", "A 'B' 第二行", "⛔ 平台不可用", "USD 总余额：**US$50.00**"} {
 		if !strings.Contains(message, expected) {
 			t.Errorf("报告缺少 %q: %s", expected, message)
@@ -484,7 +505,7 @@ func TestReportEscapesTextAndShowsUnavailable(t *testing.T) {
 	result.Balances = nil
 	result.Err = errors.New("<font color=\"warning\">`bad`\nnext")
 	result.Today = map[model.Currency]int64{model.CurrencyUSD: 1_230_000}
-	message = BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, model.ConsumptionSummary{})[0]
+	message = BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})[0]
 	if strings.Contains(message, "<font color=\"warning\">'bad'") || strings.Contains(message, "`bad`") || !strings.Contains(message, "&lt;font") {
 		t.Fatalf("API 错误未转义: %s", message)
 	}
