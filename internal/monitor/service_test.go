@@ -275,18 +275,18 @@ func TestBuildReportUsesBeijingConsumptionWindows(t *testing.T) {
 			if err != nil || len(messages) != 1 {
 				t.Fatalf("生成报告失败: %v, %d", err, len(messages))
 			}
-			first, remaining, found := strings.Cut(messages[0], "### #2")
-			if !found || !strings.Contains(first, "> CNY 今日估算：**¥25.00**") || strings.Contains(remaining, "今日估算：") {
-				t.Fatalf("账号消耗展示错误: %s", messages[0])
+			if strings.Contains(messages[0], "当日总消耗") || strings.Contains(messages[0], "上次可用") {
+				t.Fatalf("本轮无消费时不应展示账号消耗明细: %s", messages[0])
 			}
-			if !strings.Contains(messages[0], "> CNY 今日：**¥25.00**") {
+			expectedToday := "> 今日累计消耗（00:00 至 " + testCase.checkedAt.Format("15:04:05") + "）：**¥25.000000**"
+			if !strings.Contains(messages[0], expectedToday) {
 				t.Fatalf("平台今日合计错误: %s", messages[0])
 			}
 			if testCase.wantYesterday {
-				if !strings.Contains(first, "> CNY 昨日估算：**¥10.00**") || !strings.Contains(messages[0], "> CNY 昨日（2026-11-23）：**¥15.00**") {
+				if !strings.Contains(messages[0], "> 昨日总消耗（2026-11-23）：**¥15.000000**") {
 					t.Fatalf("昨日消耗展示错误: %s", messages[0])
 				}
-			} else if strings.Contains(messages[0], "昨日（") {
+			} else if strings.Contains(messages[0], "昨日总消耗") {
 				t.Fatalf("非昨日时段不应展示昨日汇总: %s", messages[0])
 			}
 			expectedCalls := 1
@@ -300,7 +300,7 @@ func TestBuildReportUsesBeijingConsumptionWindows(t *testing.T) {
 	}
 }
 
-func TestBuildReportSeparatesCurrencies(t *testing.T) {
+func TestBuildReportConvertsCurrenciesToCNY(t *testing.T) {
 	database := &consumptionStoreStub{summaries: []map[store.ConsumptionKey]int64{{
 		{
 			AccountID: 1,
@@ -312,6 +312,7 @@ func TestBuildReportSeparatesCurrencies(t *testing.T) {
 		}: 3_000_000,
 	}}}
 	service := &Service{Store: database}
+	previousAt := time.Date(2026, 11, 24, 8, 55, 0, 0, config.CST())
 	result := model.AccountResult{
 		AccountID: 1,
 		Platform:  model.PlatformDeepSeek,
@@ -320,10 +321,12 @@ func TestBuildReportSeparatesCurrencies(t *testing.T) {
 			{
 				Currency: model.CurrencyCNY,
 				Current:  &model.Snapshot{Balance: model.Balance{AvailableMicros: 100_000_000}},
+				Previous: &model.Snapshot{CheckedAt: previousAt, Balance: model.Balance{AvailableMicros: 110_000_000}},
 			},
 			{
 				Currency: model.CurrencyUSD,
 				Current:  &model.Snapshot{Balance: model.Balance{AvailableMicros: 20_000_000}},
+				Previous: &model.Snapshot{CheckedAt: previousAt, Balance: model.Balance{AvailableMicros: 23_000_000}},
 			},
 		},
 	}
@@ -331,13 +334,21 @@ func TestBuildReportSeparatesCurrencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"CNY 今日：**¥10.00**", "USD 今日：**US$3.00**", "非官方账单"} {
+	for _, expected := range []string{
+		"可用余额合计：**¥240.000000**",
+		"<font color=\"info\">🟢 正常</font>　可用余额：**¥240.000000**\n> 📉 消耗 **¥31.000000**",
+		"> 当日总消耗：**¥31.000000**",
+		"> 上次可用：¥271.000000（2026-11-24 08:55:00）",
+		"今日累计消耗（00:00 至 09:00:00）：**¥31.000000**",
+	} {
 		if !strings.Contains(messages[0], expected) {
 			t.Errorf("报告缺少 %q: %s", expected, messages[0])
 		}
 	}
-	if strings.Contains(messages[0], "130.00") || strings.Contains(messages[0], "13.00") {
-		t.Fatalf("报告不得跨币种求和: %s", messages[0])
+	for _, unwanted := range []string{"CNY", "USD", "US$", "现金", "代金券", "赠金"} {
+		if strings.Contains(messages[0], unwanted) {
+			t.Errorf("报告不应包含 %q: %s", unwanted, messages[0])
+		}
 	}
 }
 
@@ -373,11 +384,14 @@ func TestStrictBalanceTransitions(t *testing.T) {
 			t.Errorf("第 %d 轮变动 = %s，期望 %s", i+1, got, want.change)
 		}
 		messages := BuildMessages(model.PlatformKimi, results, currentTime, 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})
-		if i == 5 && !strings.Contains(messages[0], "仍不可用") {
-			t.Errorf("负余额增加时应保留不可用提示: %s", messages[0])
-		}
-		if i == 6 && !strings.Contains(messages[0], "已恢复可用") {
-			t.Errorf("恢复后应明确标识: %s", messages[0])
+		if want.change == model.ChangeConsumption {
+			for _, expectedText := range []string{"📉 消耗 **", "当日总消耗：**¥0.000000**", "上次可用："} {
+				if !strings.Contains(messages[0], expectedText) {
+					t.Errorf("第 %d 轮消费报告缺少 %q: %s", i+1, expectedText, messages[0])
+				}
+			}
+		} else if strings.Contains(messages[0], "📉 消耗") || strings.Contains(messages[0], "当日总消耗") || strings.Contains(messages[0], "上次可用") {
+			t.Errorf("第 %d 轮没有消费，不应展示消费明细: %s", i+1, messages[0])
 		}
 		currentTime = currentTime.Add(10 * time.Minute)
 	}
@@ -420,12 +434,35 @@ func TestBuildMessagesUsesUSDExchangeRate(t *testing.T) {
 		}},
 	}
 	normal := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, 3_000_000, model.ConsumptionSummary{})[0]
-	if !strings.Contains(normal, "🟢 正常") || !strings.Contains(normal, "汇率：人民币 3:1 美元") {
+	if !strings.Contains(normal, "🟢 正常") || !strings.Contains(normal, "可用余额合计：**¥12.000000**") {
 		t.Fatalf("折算余额高于预警线时不应预警: %s", normal)
 	}
 	low := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, 2_000_000, model.ConsumptionSummary{})[0]
-	if !strings.Contains(low, "🟡 余额不足") || !strings.Contains(low, "汇率：人民币 2:1 美元") {
+	if !strings.Contains(low, "🟡 余额不足") || !strings.Contains(low, "可用余额合计：**¥8.000000**") {
 		t.Fatalf("USD 折算后应触发低余额预警: %s", low)
+	}
+}
+
+func TestBuildMessagesRoundsLowThresholdUp(t *testing.T) {
+	t.Parallel()
+	for _, testCase := range []struct {
+		name   string
+		micros int64
+		want   string
+	}{
+		{name: "零", micros: 0, want: "¥0.00"},
+		{name: "整数", micros: 400_000_000, want: "¥400.00"},
+		{name: "不足一分向上取整", micros: 400_000_001, want: "¥400.01"},
+		{name: "接近一分仍向上取整", micros: 400_009_999, want: "¥400.01"},
+		{name: "整分不变", micros: 400_010_000, want: "¥400.01"},
+		{name: "超过一分继续向上取整", micros: 400_010_001, want: "¥400.02"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			message := BuildMessages(model.PlatformKimi, nil, time.Now(), testCase.micros, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})[0]
+			if !strings.Contains(message, "> 低余额预警线："+testCase.want+"\n") {
+				t.Fatalf("预警线格式错误，期望 %s: %s", testCase.want, message)
+			}
+		})
 	}
 }
 
@@ -460,8 +497,8 @@ func TestReportSplitsWithoutBreakingAccountBlocks(t *testing.T) {
 			t.Fatalf("消息长度或 UTF-8 无效: %d", len(message))
 		}
 	}
-	if !strings.Contains(messages[len(messages)-1], "### 消耗估算（北京时间）") {
-		t.Fatal("最后一条消息必须包含消耗估算")
+	if !strings.Contains(messages[len(messages)-1], "### 消耗统计（北京时间）") {
+		t.Fatal("最后一条消息必须包含消耗统计")
 	}
 	for i := range results {
 		heading := fmt.Sprintf("### #%d ", i+1)
@@ -493,7 +530,7 @@ func TestReportEscapesTextAndShowsUnavailable(t *testing.T) {
 		}},
 	}
 	message := BuildMessages(model.PlatformDeepSeek, []model.AccountResult{result}, time.Now(), 10_000_000, model.DefaultUSDToCNYMicros, model.ConsumptionSummary{})[0]
-	for _, expected := range []string{"生产 &lt;主账号&gt;", "A 'B' 第二行", "⛔ 平台不可用", "USD 总余额：**US$50.00**"} {
+	for _, expected := range []string{"生产 &lt;主账号&gt;", "A 'B' 第二行", "⛔ 平台不可用", "可用余额：**¥350.000000**"} {
 		if !strings.Contains(message, expected) {
 			t.Errorf("报告缺少 %q: %s", expected, message)
 		}
@@ -509,7 +546,7 @@ func TestReportEscapesTextAndShowsUnavailable(t *testing.T) {
 	if strings.Contains(message, "<font color=\"warning\">'bad'") || strings.Contains(message, "`bad`") || !strings.Contains(message, "&lt;font") {
 		t.Fatalf("API 错误未转义: %s", message)
 	}
-	if !strings.Contains(message, "> USD 今日估算：**US$1.23**") {
+	if !strings.Contains(message, "> 当日总消耗：**¥8.610000**") {
 		t.Fatalf("本轮失败不应隐藏当天消耗: %s", message)
 	}
 }
