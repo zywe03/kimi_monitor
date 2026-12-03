@@ -2,88 +2,219 @@ package web
 
 import (
 	"errors"
+	"maps"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
-	"kimi_balance_monitor/internal/config"
-	"kimi_balance_monitor/internal/model"
-	"kimi_balance_monitor/internal/secrets"
-	"kimi_balance_monitor/internal/store"
-	"kimi_balance_monitor/internal/wecom"
+	"github.com/AyakuraYuki/balancescope/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/settings"
+	"github.com/AyakuraYuki/balancescope/internal/store"
+	"github.com/AyakuraYuki/balancescope/internal/wecom"
 )
 
 func amount(micros *int64) *string {
 	if micros == nil {
 		return nil
 	}
-	return new(model.DecimalCNY(*micros))
+	return new(model.Decimal(*micros))
 }
 
-type tokenView struct {
-	ID                int64      `json:"id"`
-	Name              string     `json:"name"`
-	Remark            string     `json:"remark"`
-	CreatedAt         time.Time  `json:"created_at"`
-	MonitoringEnabled bool       `json:"monitoring_enabled"`
-	CheckedAt         *time.Time `json:"checked_at"`
-	BalanceAt         *time.Time `json:"balance_at"`
-	Available         *string    `json:"available"`
-	Cash              *string    `json:"cash"`
-	Voucher           *string    `json:"voucher"`
-	TodayConsumption  *string    `json:"today_consumption"`
-	Status            string     `json:"status"`
-	Error             string     `json:"error,omitempty"`
+type keyView struct {
+	ID                int64     `json:"id"`
+	AccountID         int64     `json:"account_id"`
+	Name              string    `json:"name"`
+	Remark            string    `json:"remark"`
+	CreatedAt         time.Time `json:"created_at"`
+	MonitoringEnabled bool      `json:"monitoring_enabled"`
+}
+
+type balanceView struct {
+	Currency         model.Currency `json:"currency"`
+	BalanceAt        *time.Time     `json:"balance_at"`
+	Available        *string        `json:"available"`
+	Cash             *string        `json:"cash"`
+	Voucher          *string        `json:"voucher"`
+	IsAvailable      *bool          `json:"is_available"`
+	TodayConsumption *string        `json:"today_consumption"`
+}
+
+type accountView struct {
+	ID                int64          `json:"id"`
+	Platform          model.Platform `json:"platform"`
+	Name              string         `json:"name"`
+	Remark            string         `json:"remark"`
+	CreatedAt         time.Time      `json:"created_at"`
+	MonitoringEnabled bool           `json:"monitoring_enabled"`
+	CheckedAt         *time.Time     `json:"checked_at"`
+	Status            string         `json:"status"`
+	Error             string         `json:"error,omitempty"`
+	Keys              []keyView      `json:"keys"`
+	Balances          []balanceView  `json:"balances"`
+}
+
+func platformFromQuery(c *gin.Context) (model.Platform, bool) {
+	values, present := c.Request.URL.Query()["platform"]
+	if !present {
+		return model.PlatformKimi, true
+	}
+	if len(values) != 1 || values[0] == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "platform 只能是 kimi 或 deepseek，且不能重复"})
+		return "", false
+	}
+	platform, err := model.ParsePlatform(values[0])
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return "", false
+	}
+	return platform, true
+}
+
+func (app *console) runtimeSnapshot() settings.Snapshot {
+	if app.settings != nil {
+		return app.settings.Current()
+	}
+	return settings.Snapshot{
+		Interval:          app.cfg.Monitor.Interval.Duration,
+		LowBalanceMicros:  app.cfg.LowBalanceMicros(),
+		Concurrency:       app.cfg.Monitor.Concurrency,
+		IntervalSource:    settings.SourceConfig,
+		LowBalanceSource:  settings.SourceConfig,
+		ConcurrencySource: settings.SourceConfig,
+	}
 }
 
 func (app *console) overview(c *gin.Context) {
+	platform, ok := platformFromQuery(c)
+	if !ok {
+		return
+	}
 	ctx := c.Request.Context()
 	now := time.Now().In(config.CST())
 	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	data, err := app.db.Overview(ctx, start, now)
+	data, err := app.db.Overview(ctx, platform, start, now)
 	if err != nil {
 		storeError(c, err)
 		return
 	}
+	runtime := app.runtimeSnapshot()
 	var notification gin.H
 	if last := data.Notification; last != nil {
-		notification = gin.H{"text": last.Text, "sent_at": last.SentAt, "delivered": last.Delivered, "total": last.Total}
-	}
-	result := make([]tokenView, 0, len(data.Tokens))
-	for _, item := range data.Tokens {
-		row := tokenView{
-			ID:                item.ID,
-			Name:              item.Name,
-			Remark:            item.Remark,
-			CreatedAt:         item.CreatedAt,
-			MonitoringEnabled: item.MonitoringEnabled,
-			CheckedAt:         item.CheckedAt,
-			BalanceAt:         item.BalanceAt,
-			Error:             item.Error,
-			Available:         amount(item.AvailableMicros),
-			Cash:              amount(item.CashMicros),
-			Voucher:           amount(item.VoucherMicros),
-			Status:            "pending",
+		notification = gin.H{
+			"text":      last.Text,
+			"sent_at":   last.SentAt,
+			"delivered": last.Delivered,
+			"total":     last.Total,
+			"platform":  platform,
 		}
-		if !item.MonitoringEnabled {
+	}
+	accounts := make([]accountView, 0, len(data.Accounts))
+	type total struct {
+		available  int64
+		today      int64
+		todayKnown bool
+	}
+	totals := map[model.Currency]*total{}
+	for _, item := range data.Accounts {
+		row := accountView{
+			ID:                item.Account.ID,
+			Platform:          item.Account.Platform,
+			Name:              item.Account.Name,
+			Remark:            item.Account.Remark,
+			CreatedAt:         item.Account.CreatedAt,
+			MonitoringEnabled: item.Account.MonitoringEnabled,
+			CheckedAt:         item.CheckedAt,
+			Error:             item.Error,
+			Status:            "pending",
+			Keys:              []keyView{},
+			Balances:          []balanceView{},
+		}
+		for _, key := range item.Account.Keys {
+			row.Keys = append(row.Keys, keyView{
+				ID:                key.ID,
+				AccountID:         key.AccountID,
+				Name:              key.Name,
+				Remark:            key.Remark,
+				CreatedAt:         key.CreatedAt,
+				MonitoringEnabled: key.MonitoringEnabled,
+			})
+		}
+		probe := model.AccountResult{}
+		for _, balance := range item.Balances {
+			view := balanceView{
+				Currency:    balance.Currency,
+				BalanceAt:   balance.BalanceAt,
+				Available:   amount(balance.AvailableMicros),
+				Cash:        amount(balance.CashMicros),
+				Voucher:     amount(balance.VoucherMicros),
+				IsAvailable: balance.IsAvailable,
+			}
+			if balance.BalanceAt != nil && !balance.BalanceAt.Before(start) {
+				view.TodayConsumption = new(model.Decimal(data.Consumption[store.ConsumptionKey{
+					AccountID: item.Account.ID,
+					Currency:  balance.Currency,
+				}]))
+			}
+			row.Balances = append(row.Balances, view)
+			if balance.AvailableMicros != nil {
+				probe.Balances = append(probe.Balances, model.BalanceResult{
+					Currency: balance.Currency,
+					Current: &model.Snapshot{
+						Currency:    balance.Currency,
+						Balance:     model.Balance{AvailableMicros: *balance.AvailableMicros},
+						IsAvailable: balance.IsAvailable,
+					},
+				})
+				if totals[balance.Currency] == nil {
+					totals[balance.Currency] = &total{}
+				}
+				totals[balance.Currency].available += *balance.AvailableMicros
+				if view.TodayConsumption != nil {
+					totals[balance.Currency].today += data.Consumption[store.ConsumptionKey{
+						AccountID: item.Account.ID,
+						Currency:  balance.Currency,
+					}]
+					totals[balance.Currency].todayKnown = true
+				}
+			}
+		}
+		if !item.Account.MonitoringEnabled {
 			row.Status = "paused"
 		} else if item.Error != "" {
 			row.Status = string(model.HealthError)
-		} else if item.AvailableMicros != nil {
-			row.Status = string(model.BalanceHealth(*item.AvailableMicros, app.cfg.LowBalanceMicros()))
+		} else if len(probe.Balances) > 0 {
+			row.Status = string(probe.Health(runtime.LowBalanceMicros))
 		}
-		if item.BalanceAt != nil && !item.BalanceAt.Before(start) {
-			row.TodayConsumption = new(model.DecimalCNY(data.Consumption[item.ID]))
+		accounts = append(accounts, row)
+	}
+	totalViews := make([]gin.H, 0, len(totals))
+	for _, currency := range slices.Sorted(maps.Keys(totals)) {
+		item := totals[currency]
+		var today *string
+		if item.todayKnown {
+			today = new(model.Decimal(item.today))
 		}
-		result = append(result, row)
+		totalViews = append(totalViews, gin.H{
+			"currency":          currency,
+			"available":         model.Decimal(item.available),
+			"today_consumption": today,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{
-		"tokens": result, "notification": notification, "threshold": model.DecimalCNY(app.cfg.LowBalanceMicros()),
-		"interval_seconds": app.cfg.Monitor.Interval.Seconds(), "today": now.Format(time.DateOnly),
+		"platform":         platform,
+		"accounts":         accounts,
+		"totals":           totalViews,
+		"notification":     notification,
+		"threshold":        model.Decimal(runtime.LowBalanceMicros),
+		"interval_seconds": int64(runtime.Interval / time.Second),
+		"today":            now.Format(time.DateOnly),
+		"estimated":        true,
+		"source":           "balance_snapshot_estimate",
 	})
 }
 
@@ -95,99 +226,54 @@ func validRemark(c *gin.Context, remark string) bool {
 	return true
 }
 
-func (app *console) addToken(c *gin.Context) {
+func (app *console) monitorSettings(c *gin.Context) {
+	if app.settings == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行参数管理器未初始化"})
+		return
+	}
+	current := app.settings.Current()
+	c.JSON(http.StatusOK, gin.H{
+		"interval_seconds": int64(current.Interval / time.Second),
+		"low_balance":      model.Decimal(current.LowBalanceMicros),
+		"concurrency":      current.Concurrency,
+		"sources": gin.H{
+			"interval":    current.IntervalSource,
+			"low_balance": current.LowBalanceSource,
+			"concurrency": current.ConcurrencySource,
+		},
+	})
+}
+
+func (app *console) saveMonitorSettings(c *gin.Context) {
+	if app.settings == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行参数管理器未初始化"})
+		return
+	}
 	var form struct {
-		Key    string `json:"api_key"`
-		Remark string `json:"remark"`
+		IntervalSeconds *int64  `json:"interval_seconds"`
+		LowBalance      *string `json:"low_balance"`
+		Concurrency     *int    `json:"concurrency"`
 	}
-	if !decodeJSON(c, &form) || !validRemark(c, form.Remark) {
+	if !decodeJSON(c, &form) {
 		return
 	}
-	key := strings.TrimSpace(form.Key)
-	if len(key) > 4096 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "令牌长度超过 4096 字节"})
+	if form.IntervalSeconds == nil || form.LowBalance == nil || form.Concurrency == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请完整提供 interval_seconds、low_balance 和 concurrency"})
 		return
 	}
-	name, err := secrets.MaskToken(key)
-	if err != nil {
+	if _, err := app.settings.Save(c.Request.Context(), *form.IntervalSeconds, *form.LowBalance, *form.Concurrency); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	encrypted, err := app.cipher.Encrypt(key)
-	if err != nil {
-		storeError(c, err)
-		return
-	}
-	token, err := app.db.AddTokenWithRemark(c.Request.Context(), name, strings.TrimSpace(form.Remark), app.cipher.Digest(key), encrypted, time.Now())
-	if err != nil {
-		storeError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, gin.H{"id": token.ID, "name": token.Name})
-}
-
-func tokenID(c *gin.Context) (string, bool) {
-	selector := c.Param("id")
-	if id, err := strconv.ParseInt(selector, 10, 64); err != nil || id < 1 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "令牌 ID 必须是正整数"})
-		return "", false
-	}
-	return selector, true
-}
-
-func (app *console) changeRemark(c *gin.Context) {
-	id, ok := tokenID(c)
-	if !ok {
-		return
-	}
-	var form struct {
-		Remark *string `json:"remark"`
-	}
-	if !decodeJSON(c, &form) {
-		return
-	}
-	if form.Remark == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供备注，空字符串可清除备注"})
-		return
-	}
-	if !validRemark(c, *form.Remark) {
-		return
-	}
-	if _, err := app.db.SetTokenRemark(c.Request.Context(), id, *form.Remark); err != nil {
-		storeError(c, err)
-		return
-	}
 	c.Status(http.StatusNoContent)
 }
 
-func (app *console) changeMonitoring(c *gin.Context) {
-	id, ok := tokenID(c)
-	if !ok {
+func (app *console) clearMonitorSettings(c *gin.Context) {
+	if app.settings == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "运行参数管理器未初始化"})
 		return
 	}
-	var form struct {
-		Enabled *bool `json:"enabled"`
-	}
-	if !decodeJSON(c, &form) {
-		return
-	}
-	if form.Enabled == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "请提供 enabled 布尔值"})
-		return
-	}
-	if _, err := app.db.SetTokenMonitoring(c.Request.Context(), id, *form.Enabled); err != nil {
-		storeError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
-func (app *console) deleteToken(c *gin.Context) {
-	id, ok := tokenID(c)
-	if !ok {
-		return
-	}
-	if _, err := app.db.RemoveToken(c.Request.Context(), id); err != nil {
+	if _, err := app.settings.Clear(c.Request.Context()); err != nil {
 		storeError(c, err)
 		return
 	}
@@ -207,7 +293,10 @@ func (app *console) webhook(c *gin.Context) {
 	} else if fallback {
 		source = "config"
 	}
-	c.JSON(http.StatusOK, gin.H{"source": source, "has_fallback": fallback})
+	c.JSON(http.StatusOK, gin.H{
+		"source":       source,
+		"has_fallback": fallback,
+	})
 }
 
 func (app *console) setWebhook(c *gin.Context) {
@@ -230,9 +319,7 @@ func (app *console) setWebhook(c *gin.Context) {
 	app.saveWebhook(c, ciphertext)
 }
 
-func (app *console) clearWebhook(c *gin.Context) {
-	app.saveWebhook(c, nil)
-}
+func (app *console) clearWebhook(c *gin.Context) { app.saveWebhook(c, nil) }
 
 func (app *console) saveWebhook(c *gin.Context, ciphertext []byte) {
 	if err := app.db.SetWebhookOverride(c.Request.Context(), ciphertext); err != nil {
@@ -244,10 +331,12 @@ func (app *console) saveWebhook(c *gin.Context, ciphertext []byte) {
 
 func storeError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, store.ErrDuplicateToken):
-		c.JSON(http.StatusConflict, gin.H{"error": store.ErrDuplicateToken.Error()})
-	case errors.Is(err, store.ErrTokenNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": store.ErrTokenNotFound.Error()})
+	case errors.Is(err, store.ErrDuplicateToken), errors.Is(err, store.ErrDuplicateAccount):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case errors.Is(err, store.ErrTokenNotFound), errors.Is(err, store.ErrAccountNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+	case errors.Is(err, store.ErrInvalidAccount), errors.Is(err, store.ErrAmbiguousToken):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "数据访问失败，请稍后重试"})
 	}

@@ -5,5 +5,5 @@ withDefaults(defineProps<{ size?: number }>(), { size: 37 });
 </script>
 
 <template>
-  <span class="brand"><img :src="markURL" :width="size" :height="size" alt=""><span>Kimi <b>Monitor</b></span></span>
+  <span class="brand"><img :src="markURL" :width="size" :height="size" alt=""><span>Balance<b>Scope</b></span></span>
 </template>

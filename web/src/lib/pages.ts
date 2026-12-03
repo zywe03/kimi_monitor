@@ -1,19 +1,19 @@
 export const pages = {
   overview: {
     title: "监控概览",
-    subtitle: "查看最近一次余额采集、今日消耗和企业微信通知。",
+    subtitle: "按平台查看账号余额、今日消耗估算和企业微信通知。",
   },
   tokens: {
-    title: "令牌管理",
-    subtitle: "管理参与余额采集的 API Key、备注与额度查询状态。",
+    title: "账号与 Key",
+    subtitle: "管理平台账号、同账号多个 API Key、移动归并与采集状态。",
   },
   consumption: {
-    title: "每日消耗",
-    subtitle: "按北京时间查询每个令牌的每日消耗。",
+    title: "每日明细",
+    subtitle: "按平台、账号和币种查询余额快照消耗估算。",
   },
   settings: {
-    title: "通知设置",
-    subtitle: "配置余额监控报告的企业微信接收地址。",
+    title: "系统设置",
+    subtitle: "调整全局监控参数和企业微信通知。",
   },
 } as const;
 

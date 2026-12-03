@@ -8,7 +8,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	"kimi_balance_monitor/internal/cli"
+	"github.com/AyakuraYuki/balancescope/internal/cli"
 )
 
 func main() {

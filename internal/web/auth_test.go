@@ -18,7 +18,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/oauth2"
 
-	"kimi_balance_monitor/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/config"
 )
 
 const testOrigin = "https://console.example.test"
@@ -46,7 +46,11 @@ func TestOIDCDiscoveryRetriesAfterOutage(t *testing.T) {
 	defer idp.Close()
 	a, err := NewAuth(config.WebConfig{
 		Listen: "127.0.0.1:8080",
-		OIDC:   config.OIDCConfig{Issuer: idp.URL, ClientID: "monitor", ClientSecret: "secret"},
+		OIDC: config.OIDCConfig{
+			Issuer:       idp.URL,
+			ClientID:     "monitor",
+			ClientSecret: "secret",
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +91,11 @@ func TestLocalSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := config.WebConfig{Listen: "127.0.0.1:8080", Username: "admin", PasswordHash: string(hash)}
+	cfg := config.WebConfig{
+		Listen:       "127.0.0.1:8080",
+		Username:     "admin",
+		PasswordHash: string(hash),
+	}
 	a, err := NewAuth(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -161,8 +169,16 @@ func TestOIDCAuthorizationFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jwk := jose.JSONWebKey{Key: key, KeyID: "test", Algorithm: "ES256", Use: "sig"}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: jwk}, nil)
+	jwk := jose.JSONWebKey{
+		Key:       key,
+		KeyID:     "test",
+		Algorithm: "ES256",
+		Use:       "sig",
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.ES256,
+		Key:       jwk,
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +197,13 @@ func TestOIDCAuthorizationFlow(t *testing.T) {
 		}
 	}
 	mux.HandleFunc("GET /application/o/monitor/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, gin.H{"issuer": issuer, "authorization_endpoint": idp.URL + "/authorize", "token_endpoint": idp.URL + "/token", "jwks_uri": idp.URL + "/keys", "id_token_signing_alg_values_supported": []string{"ES256"}})
+		writeJSON(w, gin.H{
+			"issuer":                                issuer,
+			"authorization_endpoint":                idp.URL + "/authorize",
+			"token_endpoint":                        idp.URL + "/token",
+			"jwks_uri":                              idp.URL + "/keys",
+			"id_token_signing_alg_values_supported": []string{"ES256"},
+		})
 	})
 	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{jwk.Public()}})
@@ -195,7 +217,14 @@ func TestOIDCAuthorizationFlow(t *testing.T) {
 			return
 		}
 		// Application access is granted by the IdP. An ID token needs no groups claim.
-		claims := gin.H{"iss": issuer, "aud": client, "exp": time.Now().Add(time.Minute).Unix(), "sub": "subject", "preferred_username": "operator", "nonce": authorization.nonce}
+		claims := gin.H{
+			"iss":                issuer,
+			"aud":                client,
+			"exp":                time.Now().Add(time.Minute).Unix(),
+			"sub":                "subject",
+			"preferred_username": "operator",
+			"nonce":              authorization.nonce,
+		}
 		switch code {
 		case "wrong-nonce":
 			claims["nonce"] = "wrong"
@@ -217,14 +246,22 @@ func TestOIDCAuthorizationFlow(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		writeJSON(w, gin.H{"access_token": "test-token", "token_type": "Bearer", "id_token": serialized})
+		writeJSON(w, gin.H{
+			"access_token": "test-token",
+			"token_type":   "Bearer",
+			"id_token":     serialized,
+		})
 	})
 
 	for _, code := range []string{"wrong-nonce", "wrong-audience", "valid-without-groups", "valid-via-proxy"} {
 		t.Run(code, func(t *testing.T) {
 			cfg := config.WebConfig{
 				Listen: "127.0.0.1:8080",
-				OIDC:   config.OIDCConfig{Issuer: issuer, ClientID: "monitor", ClientSecret: "secret"},
+				OIDC: config.OIDCConfig{
+					Issuer:       issuer,
+					ClientID:     "monitor",
+					ClientSecret: "secret",
+				},
 			}
 			proxied := code == "valid-via-proxy"
 			origin := "https://monitor.example.test:9443"
@@ -261,7 +298,11 @@ func TestOIDCAuthorizationFlow(t *testing.T) {
 				t.Fatalf("unexpected authorization redirect %v", u)
 			}
 			fields := u.Query()
-			authorization = exchange{challenge: fields.Get("code_challenge"), nonce: fields.Get("nonce"), redirectURI: origin + "/auth/oidc/callback"}
+			authorization = exchange{
+				challenge:   fields.Get("code_challenge"),
+				nonce:       fields.Get("nonce"),
+				redirectURI: origin + "/auth/oidc/callback",
+			}
 			if fields.Get("redirect_uri") != authorization.redirectURI {
 				t.Fatal("callback does not match initiating origin")
 			}

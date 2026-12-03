@@ -9,15 +9,16 @@ import (
 	"time"
 	"uuid"
 
-	"kimi_balance_monitor/internal/secrets"
-	"kimi_balance_monitor/internal/wecom"
+	"github.com/AyakuraYuki/balancescope/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/secrets"
+	"github.com/AyakuraYuki/balancescope/internal/wecom"
 )
 
 // Delivery 在每轮推送前选取目标，整轮的所有分片都发送到同一个机器人。
 type Delivery struct {
 	Store interface {
 		WebhookOverride(ctx context.Context) ([]byte, error)
-		RecordNotificationPart(ctx context.Context, batch string, part, total int, text string, sentAt time.Time) error
+		RecordNotificationPart(ctx context.Context, platform model.Platform, batch string, part, total int, text string, sentAt time.Time) error
 	}
 	Cipher      *secrets.Cipher
 	FallbackURL string
@@ -42,7 +43,7 @@ func (d *Delivery) client(ctx context.Context) (*wecom.Client, error) {
 	return wecom.NewClient(url, d.HTTPClient)
 }
 
-func (d *Delivery) send(ctx context.Context, client *wecom.Client, messages []string) error {
+func (d *Delivery) send(ctx context.Context, client *wecom.Client, platform model.Platform, messages []string) error {
 	batch := uuid.New().String()
 	var archiveErr error
 	for index, text := range messages {
@@ -51,7 +52,7 @@ func (d *Delivery) send(ctx context.Context, client *wecom.Client, messages []st
 		}
 		// 机器人已经确认接收，即使此时进程开始退出，也要给确认记录一次限时提交机会。
 		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		err := d.Store.RecordNotificationPart(recordCtx, batch, index+1, len(messages), text, time.Now().UTC())
+		err := d.Store.RecordNotificationPart(recordCtx, platform, batch, index+1, len(messages), text, time.Now().UTC())
 		cancel()
 		if err != nil && archiveErr == nil {
 			// 预览暂时无法写入时，仍继续向机器人发送本轮剩余的分片。

@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { TokenRow } from "../lib/types";
+import type { KeyRow } from "../lib/types";
 
-withDefaults(defineProps<{ token: Pick<TokenRow, "id" | "name" | "remark">; withRemark?: boolean }>(), { withRemark: false });
+withDefaults(defineProps<{ token: Pick<KeyRow, "id" | "name" | "remark">; withRemark?: boolean }>(), { withRemark: false });
 </script>
 
 <template>

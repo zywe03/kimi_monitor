@@ -5,6 +5,7 @@ import Icon from "./Icon.vue";
 import ThemeToggle from "./ThemeToggle.vue";
 import { api } from "../lib/api";
 import { pages } from "../lib/pages";
+import { pageURL } from "../lib/platform";
 import { route } from "../lib/route";
 import { setSession, type SessionPayload } from "../lib/session";
 import { notify } from "../lib/toast";
@@ -13,9 +14,9 @@ const props = defineProps<{ session: SessionPayload }>();
 
 const nav = [
   { name: "overview", label: "监控概览", icon: "dashboard" },
-  { name: "tokens", label: "令牌管理", icon: "token" },
-  { name: "consumption", label: "每日消耗", icon: "report" },
-  { name: "settings", label: "通知设置", icon: "settings" },
+  { name: "tokens", label: "账号与 Key", icon: "token" },
+  { name: "consumption", label: "每日明细", icon: "report" },
+  { name: "settings", label: "系统设置", icon: "settings" },
 ] as const;
 
 const loggingOut = ref(false);
@@ -42,12 +43,12 @@ function skip(event: MouseEvent) {
   <div id="shell">
     <a id="skip" class="skip" href="#content" @click="skip">跳到主要内容</a>
     <aside class="sidebar">
-      <a href="#overview" class="brand" aria-label="Kimi Monitor 监控概览"><Brand /></a>
+      <a :href="pageURL('overview')" class="brand" aria-label="BalanceScope 监控概览"><Brand /></a>
       <nav id="nav" aria-label="主导航">
         <a
           v-for="item in nav"
           :key="item.name"
-          :href="'#' + item.name"
+          :href="pageURL(item.name)"
           :aria-current="route.name === item.name ? 'page' : undefined"
         >
           <Icon :name="item.icon" />{{ item.label }}

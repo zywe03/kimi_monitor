@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"kimi_balance_monitor/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/model"
 
 	"gopkg.in/yaml.v3"
 )
@@ -28,6 +28,14 @@ func init() {
 func CST() *time.Location { return cst }
 
 const DefaultPath = "config.yaml"
+
+const (
+	SettingInterval    = "monitor.interval"
+	SettingLowBalance  = "monitor.low_balance"
+	SettingConcurrency = "monitor.concurrency"
+
+	LegacyKimiAPIBaseURL = "https://api.moonshot.cn"
+)
 
 // Duration 支持将 YAML 中的 10m、30s 等字符串解析为时间间隔。
 type Duration struct {
@@ -65,6 +73,7 @@ type Config struct {
 	Security struct {
 		MasterKey string `yaml:"master_key"`
 	} `yaml:"security"`
+	// Kimi 仅用于识别并弃用旧 api_base_url，不参与客户端构造。
 	Kimi struct {
 		APIBaseURL string `yaml:"api_base_url"`
 	} `yaml:"kimi"`
@@ -78,14 +87,14 @@ type Config struct {
 	} `yaml:"wecom"`
 	Web WebConfig `yaml:"web"`
 
-	SourcePath       string `yaml:"-"`
+	SourcePath       string   `yaml:"-"`
+	Warnings         []string `yaml:"-"`
 	lowBalanceMicros int64
 }
 
 // Default 返回所有可选配置的默认值。
 func Default() Config {
 	var config Config
-	config.Kimi.APIBaseURL = "https://api.moonshot.cn"
 	config.Monitor.Interval = Duration{Duration: 10 * time.Minute}
 	config.Monitor.LowBalance = "10"
 	config.Monitor.Concurrency = 4
@@ -135,6 +144,14 @@ func Load(path string) (Config, error) {
 		}
 		return Config{}, fmt.Errorf("解析额外 YAML 文档失败: %w", err)
 	}
+
+	if legacy := strings.TrimSpace(config.Kimi.APIBaseURL); legacy != "" {
+		if strings.TrimRight(legacy, "/") != LegacyKimiAPIBaseURL {
+			return Config{}, errors.New("kimi.api_base_url 已不再支持；请删除该配置，服务固定使用 https://api.moonshot.cn/v1/users/me/balance")
+		}
+		config.Warnings = append(config.Warnings, "kimi.api_base_url 已弃用并被忽略，请从配置文件中删除")
+	}
+	config.Kimi.APIBaseURL = ""
 
 	config.Database.DSN = strings.TrimSpace(config.Database.DSN)
 	if config.Database.DSN == "" {

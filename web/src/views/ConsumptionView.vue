@@ -6,15 +6,17 @@ import FormField from "../components/FormField.vue";
 import Icon from "../components/Icon.vue";
 import NoteLine from "../components/NoteLine.vue";
 import PageHead from "../components/PageHead.vue";
+import PlatformSwitch from "../components/PlatformSwitch.vue";
 import { api } from "../lib/api";
 import { money, micros, previousDays, today } from "../lib/format";
+import { currentPlatform, platformLabel } from "../lib/platform";
 import { route } from "../lib/route";
 import { notify } from "../lib/toast";
 import type { ConsumptionData, ConsumptionRow } from "../lib/types";
 
+const platform = currentPlatform();
 const last = today();
 const maxSpan = 365 * 86400000;
-
 const start = ref(route.value.query.get("start") ?? previousDays(last, 6));
 const end = ref(route.value.query.get("end") ?? last);
 const error = ref("");
@@ -22,7 +24,6 @@ const rows = ref<ConsumptionRow[] | null>(null);
 const loading = ref(false);
 const exporting = ref(false);
 const loadedQuery = ref("");
-const view = ref<HTMLElement | null>(null);
 
 function rangeProblem(): string {
   if (!start.value || !end.value) return "请选择完整的开始和结束日期。";
@@ -33,7 +34,7 @@ function rangeProblem(): string {
 }
 
 function queryString(): string {
-  return new URLSearchParams({ start: start.value, end: end.value }).toString();
+  return new URLSearchParams({ platform, start: start.value, end: end.value }).toString();
 }
 
 const exportEnabled = computed(() => {
@@ -43,15 +44,10 @@ const exportEnabled = computed(() => {
 
 const columns: Column[] = [
   { key: "date", title: "日期", value: row => row.date },
-  { key: "name", title: "令牌名称", value: row => row.name },
-  { key: "remark", title: "令牌备注", value: row => row.remark, format: row => row.remark || "—" },
-  {
-    key: "consumption",
-    title: "当天总计消耗",
-    cls: "align-right",
-    mono: true,
-    value: row => micros(row.consumption),
-  },
+  { key: "name", title: "账号", value: row => row.name },
+  { key: "remark", title: "账号备注", value: row => row.remark, format: row => row.remark || "—" },
+  { key: "currency", title: "币种", value: row => row.currency },
+  { key: "consumption", title: "当天消耗（估算）", cls: "align-right", mono: true, value: row => micros(row.consumption) },
 ];
 
 async function load(query: string) {
@@ -70,7 +66,6 @@ async function load(query: string) {
 }
 
 onMounted(() => {
-  view.value = document.getElementById("view-root");
   const problem = rangeProblem();
   if (problem) {
     error.value = problem;
@@ -104,7 +99,7 @@ async function exportCSV() {
     const file = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = file;
-    anchor.download = "每日消耗_" + start.value + "_" + end.value + ".csv";
+    anchor.download = `balancescope-${platform}-consumption-estimate_${start.value}_${end.value}.csv`;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
@@ -116,42 +111,26 @@ async function exportCSV() {
     exporting.value = false;
   }
 }
-
-function changed() {
-  error.value = "";
-}
 </script>
 
 <template>
-  <PageHead title="每日消耗" subtitle="按北京时间查询每个令牌的每日消耗。">
-    <button
-      type="button"
-      class="btn"
-      :disabled="!exportEnabled"
-      :aria-busy="exporting ? 'true' : undefined"
-      @click="exportCSV"
-    >
+  <PageHead :title="platformLabel(platform) + ' 每日明细'" subtitle="按账号和币种查询北京时间自然日消耗估算。">
+    <PlatformSwitch />
+    <button type="button" class="btn" :disabled="!exportEnabled" :aria-busy="exporting ? 'true' : undefined" @click="exportCSV">
       <Icon name="download" />导出 CSV
     </button>
   </PageHead>
 
-  <div id="view-root" ref="view">
+  <div id="view-root">
     <section class="panel">
-      <div class="panel-head">
-        <h2><Icon name="calendar" extra="panel-icon" />查询范围</h2>
-        <span class="small">含首尾日期</span>
-      </div>
+      <div class="panel-head"><h2><Icon name="calendar" extra="panel-icon" />查询范围</h2><span class="small">含首尾日期</span></div>
       <div class="panel-body filter-body">
-        <form class="filters" method="post" @submit.prevent="submit">
+        <form class="filters" @submit.prevent="submit">
           <FormField label="开始日期" id="date-start">
-            <template #default="{ id }">
-              <input :id="id" v-model="start" type="date" required :max="last" @input="changed">
-            </template>
+            <template #default="{ id }"><input :id="id" v-model="start" type="date" required :max="last" @input="error = ''"></template>
           </FormField>
           <FormField label="结束日期" id="date-end">
-            <template #default="{ id }">
-              <input :id="id" v-model="end" type="date" required :max="last" @input="changed">
-            </template>
+            <template #default="{ id }"><input :id="id" v-model="end" type="date" required :max="last" @input="error = ''"></template>
           </FormField>
           <button type="submit" class="btn primary"><Icon name="search" />查询</button>
         </form>
@@ -160,38 +139,22 @@ function changed() {
     </section>
 
     <section class="panel">
-      <div class="panel-head">
-        <h2><Icon name="report" extra="panel-icon" />每日明细</h2>
-        <span v-if="rows" class="small">共 {{ rows.length }} 条</span>
-      </div>
+      <div class="panel-head"><h2><Icon name="report" extra="panel-icon" />每日明细</h2><span v-if="rows" class="small">共 {{ rows.length }} 条</span></div>
       <div v-if="loading" class="panel-body muted">正在查询消耗…</div>
       <template v-else-if="rows">
-        <DataTable
-          v-if="rows.length"
-          caption="每日消耗明细"
-          :columns="columns"
-          :rows="rows"
-          initial-key="date"
-          descending
-        >
+        <DataTable v-if="rows.length" caption="每日消耗估算明细" :columns="columns" :rows="rows" initial-key="date" descending>
           <template #date="{ row }"><span class="mono">{{ row.date }}</span></template>
-          <template #name="{ row }">
-            <div class="token-identity"><span class="token-name">{{ row.name }}</span></div>
-          </template>
+          <template #name="{ row }"><div class="token-identity"><span class="token-name">{{ row.name }}</span><small>#{{ row.account_id }}</small></div></template>
+          <template #currency="{ row }"><span class="currency">{{ row.currency }}</span></template>
           <template #consumption="{ row }">
             <span v-if="row.consumption === null" class="small">无成功采样</span>
-            <span v-else class="num">{{ money(row.consumption) }}</span>
+            <span v-else class="num">{{ money(row.consumption, row.currency) }}</span>
           </template>
         </DataTable>
-        <EmptyState
-          v-else
-          title="此范围暂无消耗记录"
-          description="可以调整日期范围，或等待监控产生采集记录。"
-          icon="report"
-        />
+        <EmptyState v-else title="此范围暂无记录" description="可以调整日期范围，或等待监控产生采集记录。" icon="report" />
       </template>
     </section>
 
-    <NoteLine text="消耗按相邻余额快照的下降量估算。多个 Key 共用账户时可能重复，同一采集间隔内同时充值和消费也可能漏计。正式账单以平台对账数据为准。" />
+    <NoteLine text="消耗按同账号、同币种的相邻成功余额快照下降量估算，非官方账单。同账号多 Key 不会重复计算；同一间隔内充值与消费可能相互抵消，赠金到期或人工调账也可能形成偏差。" />
   </div>
 </template>

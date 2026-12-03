@@ -147,3 +147,16 @@ func MaskToken(token string) (string, error) {
 	}
 	return token[:len("sk-")+4] + "****" + token[len(token)-4:], nil
 }
+
+// MaskAPIKey 为文档未规定具体格式的上游 Key 提供通用安全打码。
+func MaskAPIKey(token string) (string, error) {
+	if len(token) < 12 {
+		return "", fmt.Errorf("API Key 长度不足，无法安全打码")
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < 0x21 || token[i] > 0x7e {
+			return "", fmt.Errorf("API Key 包含空白或非 ASCII 字符")
+		}
+	}
+	return token[:4] + "****" + token[len(token)-4:], nil
+}

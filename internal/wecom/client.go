@@ -56,7 +56,10 @@ func NewClient(webhookURL string, httpClient *http.Client) (*Client, error) {
 	}
 	client := *httpClient
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return &Client{webhookURL: webhookURL, httpClient: &client}, nil
+	return &Client{
+		webhookURL: webhookURL,
+		httpClient: &client,
+	}, nil
 }
 
 // SendMarkdown 发送一条 Markdown 消息，并检查企业微信业务响应码。
@@ -82,7 +85,7 @@ func (c *Client) SendMarkdown(ctx context.Context, content string) error {
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
-	request.Header.Set("User-Agent", "kimi-balance-monitor/1.0")
+	request.Header.Set("User-Agent", "balancescope/1.0")
 
 	response, err := c.httpClient.Do(request)
 	if err != nil {

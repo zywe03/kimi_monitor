@@ -85,7 +85,11 @@ func TestSessionBoundToProxyOrigin(t *testing.T) {
 	if !cookie.Secure || !cookie.HttpOnly || cookie.Domain != "" {
 		t.Fatal("expected a host-only, secure session cookie")
 	}
-	for host, want := range map[string]int{"a.example:8443": 204, "a.example": 401, "b.example:8443": 401} {
+	for host, want := range map[string]int{
+		"a.example:8443": 204,
+		"a.example":      401,
+		"b.example:8443": 401,
+	} {
 		if got := request("GET", "/private", host, "", cookie).Code; got != want {
 			t.Errorf("session on %s returned %d, want %d", host, got, want)
 		}

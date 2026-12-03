@@ -8,7 +8,11 @@ import (
 func TestWebConfigValidation(t *testing.T) {
 	valid := WebConfig{
 		Listen: "127.0.0.1:8080",
-		OIDC:   OIDCConfig{Issuer: "https://identity.example/application/o/monitor/", ClientID: "monitor", ClientSecret: "secret"},
+		OIDC: OIDCConfig{
+			Issuer:       "https://identity.example/application/o/monitor/",
+			ClientID:     "monitor",
+			ClientSecret: "secret",
+		},
 	}
 	for _, tc := range []struct {
 		name   string

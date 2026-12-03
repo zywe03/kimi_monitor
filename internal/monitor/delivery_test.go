@@ -10,7 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"kimi_balance_monitor/internal/secrets"
+	"github.com/AyakuraYuki/balancescope/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/secrets"
 )
 
 type deliveryStoreStub struct {
@@ -20,7 +21,7 @@ type deliveryStoreStub struct {
 }
 
 func (s *deliveryStoreStub) WebhookOverride(context.Context) ([]byte, error) { return s.override, nil }
-func (s *deliveryStoreStub) RecordNotificationPart(_ context.Context, _ string, part, total int, text string, _ time.Time) error {
+func (s *deliveryStoreStub) RecordNotificationPart(_ context.Context, _ model.Platform, _ string, part, total int, text string, _ time.Time) error {
 	if part == s.failArchivePart {
 		return fmt.Errorf("preview temporarily unavailable")
 	}
@@ -47,9 +48,17 @@ func TestDeliveryResolvesLiveSettingsAndKeepsOnlyAcknowledgedParts(t *testing.T)
 		if len(targets) == 2 {
 			reply = `{"errcode":1}`
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(reply)), Header: make(http.Header)}, nil
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(reply)),
+			Header:     make(http.Header),
+		}, nil
 	})
-	delivery := Delivery{Store: store, Cipher: cipher, HTTPClient: &http.Client{Transport: transport}}
+	delivery := Delivery{
+		Store:      store,
+		Cipher:     cipher,
+		HTTPClient: &http.Client{Transport: transport},
+	}
 	if client, err := delivery.client(ctx); err != nil || client != nil {
 		t.Fatalf("无目标时应跳过发送: %v, %v", client, err)
 	}
@@ -67,14 +76,14 @@ func TestDeliveryResolvesLiveSettingsAndKeepsOnlyAcknowledgedParts(t *testing.T)
 		t.Fatal(err)
 	}
 	store.override = nil // 本轮沿用已选目标，下一轮应使用文件兜底。
-	if err := delivery.send(ctx, client, []string{"第一条", "第二条"}); err == nil {
+	if err := delivery.send(ctx, client, model.PlatformKimi, []string{"第一条", "第二条"}); err == nil {
 		t.Fatal("第二片推送失败，应报告错误")
 	}
 	client, err = delivery.client(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := delivery.send(ctx, client, []string{"下一轮"}); err != nil {
+	if err := delivery.send(ctx, client, model.PlatformKimi, []string{"下一轮"}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(targets, []string{"custom", "custom", "default"}) || !slices.Equal(store.delivered, []string{"1/2 第一条", "1/1 下一轮"}) {
@@ -92,15 +101,22 @@ func TestDeliveryResolvesLiveSettingsAndKeepsOnlyAcknowledgedParts(t *testing.T)
 func TestArchiveFailureDoesNotInterruptDelivery(t *testing.T) {
 	store := &deliveryStoreStub{failArchivePart: 1}
 	sent := 0
-	delivery := Delivery{Store: store, FallbackURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test", HTTPClient: &http.Client{Transport: webhookTransport(func(*http.Request) (*http.Response, error) {
-		sent++
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"errcode":0}`))}, nil
-	})}}
+	delivery := Delivery{
+		Store:       store,
+		FallbackURL: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+		HTTPClient: &http.Client{Transport: webhookTransport(func(*http.Request) (*http.Response, error) {
+			sent++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"errcode":0}`)),
+			}, nil
+		})},
+	}
 	client, err := delivery.client(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = delivery.send(t.Context(), client, []string{"first", "second"})
+	err = delivery.send(t.Context(), client, model.PlatformKimi, []string{"first", "second"})
 	if err == nil || sent != 2 || !slices.Equal(store.delivered, []string{"2/2 second"}) {
 		t.Fatalf("archive failure: sent=%d, archived=%v, error=%v", sent, store.delivered, err)
 	}

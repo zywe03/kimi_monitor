@@ -15,21 +15,27 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-const DSNEnv = "KIMI_MONITOR_TEST_POSTGRES_DSN"
+const (
+	DSNEnv       = "BALANCESCOPE_TEST_POSTGRES_DSN"
+	LegacyDSNEnv = "KIMI_MONITOR_TEST_POSTGRES_DSN"
+)
 
 // DSN 创建独立 schema，并返回将其作为 search_path 的测试 DSN。
 func DSN(t *testing.T) string {
 	t.Helper()
 	baseDSN := strings.TrimSpace(os.Getenv(DSNEnv))
 	if baseDSN == "" {
-		t.Skipf("设置 %s 后运行 PostgreSQL 集成测试", DSNEnv)
+		baseDSN = strings.TrimSpace(os.Getenv(LegacyDSNEnv))
+	}
+	if baseDSN == "" {
+		t.Skipf("设置 %s（或旧变量 %s）后运行 PostgreSQL 集成测试", DSNEnv, LegacyDSNEnv)
 	}
 
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		t.Fatalf("生成测试 schema 名称失败: %v", err)
 	}
-	schema := fmt.Sprintf("kimi_monitor_test_%x", random[:])
+	schema := fmt.Sprintf("balancescope_test_%x", random[:])
 
 	admin, err := sql.Open("pgx", baseDSN)
 	if err != nil {

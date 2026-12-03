@@ -5,15 +5,17 @@ import (
 	"strings"
 	"testing"
 
-	"kimi_balance_monitor/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/config"
 )
 
 func TestConsoleIndexServedWithoutRedirect(t *testing.T) {
 	cfg := config.Default()
 	cfg.Web.OIDC = config.OIDCConfig{
-		Issuer: "https://identity.example.test/", ClientID: "monitor", ClientSecret: "test-only",
+		Issuer:       "https://identity.example.test/",
+		ClientID:     "monitor",
+		ClientSecret: "test-only",
 	}
-	router, err := newRouter(cfg, nil, nil)
+	router, err := newRouter(cfg, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

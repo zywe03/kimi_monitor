@@ -65,7 +65,7 @@ watch(
   [authenticated, route],
   () => {
     const page = pages[route.value.name];
-    document.title = authenticated.value ? page.title + " · Kimi Monitor" : "登录控制台 · Kimi Monitor";
+    document.title = authenticated.value ? page.title + " · BalanceScope" : "登录控制台 · BalanceScope";
   },
   { immediate: true },
 );

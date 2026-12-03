@@ -3,6 +3,7 @@ export const states: Record<string, string> = {
   low: "余额不足",
   exhausted: "已用尽",
   error: "采集异常",
+  unavailable: "平台不可用",
   pending: "待采集",
   paused: "已暂停",
 };
@@ -53,13 +54,19 @@ export function micros(value: string | null | undefined): bigint | null {
   return String(value).startsWith("-") ? -units : units;
 }
 
-export function money(value: string | bigint | null | undefined): string {
+export function money(value: string | bigint | null | undefined, currency = "CNY"): string {
   if (value == null) return "—";
   const units = typeof value === "bigint" ? value : micros(value);
   if (units == null) return "—";
   const abs = units < 0n ? -units : units;
   const decimal = (abs % 1000000n).toString().padStart(6, "0").replace(/0+$/, "").padEnd(2, "0");
-  return (units < 0n ? "−" : "") + "¥" + (abs / 1000000n).toLocaleString("zh-CN") + "." + decimal;
+  const symbol = currency === "USD" ? "US$" : currency === "CNY" ? "¥" : currency + " ";
+  return (units < 0n ? "−" : "") + symbol + (abs / 1000000n).toLocaleString("zh-CN") + "." + decimal;
+}
+
+export function decimalShort(value: string): string {
+  if (!value.includes(".")) return value;
+  return value.replace(/0+$/, "").replace(/\.$/, "");
 }
 
 export function sumKnown<T extends Record<string, unknown>>(items: T[], key: keyof T): bigint | null {

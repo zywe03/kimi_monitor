@@ -55,6 +55,33 @@ func TestEncryptDecryptAndDigest(t *testing.T) {
 	}
 }
 
+func TestLegacyProtocolVectors(t *testing.T) {
+	t.Parallel()
+	cipher := testCipher(t)
+	const plaintext = "sk-abcdefghijklmnop12345678"
+	const webhook = "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=golden"
+
+	tokenCiphertext, err := base64.StdEncoding.DecodeString("AAECAwQFBgcICQoLHHYqsvhk9jVeida+3mfM1Ro2VL6eVaGtEdNYJQ5PXHTmmo2u4t+6XQIqJA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decrypted, err := cipher.Decrypt(tokenCiphertext)
+	if err != nil || decrypted != plaintext {
+		t.Fatalf("旧 Token 密文解密结果 = %q, %v", decrypted, err)
+	}
+	webhookCiphertext, err := base64.StdEncoding.DecodeString("AAECAwQFBgcICQoLB2lzo+k9vX9Jl9+n3SLX3R0hTeGCF+S2RIsN3ryYbJnbzuhSd+HkFYQr2LRmY6aYLF2QnzQKhtYk9l7EnTYuoD2H5q2JlRzCNoUs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decryptedWebhook, err := cipher.DecryptWebhook(webhookCiphertext)
+	if err != nil || decryptedWebhook != webhook {
+		t.Fatalf("旧 Webhook 密文解密结果 = %q, %v", decryptedWebhook, err)
+	}
+	if got := hex.EncodeToString(cipher.Digest(plaintext)); got != "d11da079bfdfdbcaf895cd130ccf7105ee2857f4c8314e8bcffcf4ac0ffffe6e" {
+		t.Fatalf("旧 Token 摘要 = %s", got)
+	}
+}
+
 func TestMaskToken(t *testing.T) {
 	t.Parallel()
 	name, err := MaskToken("sk-abcdefghijklmnop12345678")

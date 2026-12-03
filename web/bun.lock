@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "kimi-monitor-web",
+      "name": "balancescope-web",
       "dependencies": {
         "vue": "^3.5.24",
       },

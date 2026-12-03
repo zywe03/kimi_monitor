@@ -1,10 +1,12 @@
 {
-  "name": "kimi-monitor-web",
+  "name": "balancescope-web",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "bun test",
     "build": "vite build"
   },
   "dependencies": {

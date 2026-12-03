@@ -13,13 +13,41 @@ func TestParseMicrosAndFormatCNY(t *testing.T) {
 		micros int64
 		text   string
 	}{
-		{input: "49.58894", micros: 49_588_940, text: "¥49.588940"},
-		{input: "1", micros: 1_000_000, text: "¥1.000000"},
-		{input: "0.000001", micros: 1, text: "¥0.000001"},
-		{input: "1e-6", micros: 1, text: "¥0.000001"},
-		{input: "-3.00001", micros: -3_000_010, text: "-¥3.000010"},
-		{input: "-6.4044504", micros: -6_404_450, text: "-¥6.404450"},
-		{input: "-0.0000005", micros: -1, text: "-¥0.000001"},
+		{
+			input:  "49.58894",
+			micros: 49_588_940,
+			text:   "¥49.588940",
+		},
+		{
+			input:  "1",
+			micros: 1_000_000,
+			text:   "¥1.000000",
+		},
+		{
+			input:  "0.000001",
+			micros: 1,
+			text:   "¥0.000001",
+		},
+		{
+			input:  "1e-6",
+			micros: 1,
+			text:   "¥0.000001",
+		},
+		{
+			input:  "-3.00001",
+			micros: -3_000_010,
+			text:   "-¥3.000010",
+		},
+		{
+			input:  "-6.4044504",
+			micros: -6_404_450,
+			text:   "-¥6.404450",
+		},
+		{
+			input:  "-0.0000005",
+			micros: -1,
+			text:   "-¥0.000001",
+		},
 	}
 	for _, test := range tests {
 		micros, err := ParseMicros(test.input)
@@ -42,7 +70,10 @@ func TestHealthAndChangeAreIndependent(t *testing.T) {
 	t.Parallel()
 	previous := &Snapshot{Balance: Balance{AvailableMicros: 20_000_000}}
 	current := &Snapshot{Balance: Balance{AvailableMicros: 8_000_000}}
-	result := TokenResult{Current: current, Previous: previous}
+	result := BalanceResult{
+		Current:  current,
+		Previous: previous,
+	}
 	if got := result.Health(10_000_000); got != HealthLow {
 		t.Fatalf("低余额状态 = %s，期望 %s", got, HealthLow)
 	}
@@ -67,25 +98,59 @@ func TestHealthAndChangeAreIndependent(t *testing.T) {
 		t.Fatalf("从零以下补充到零仍应识别补充，实际 = %s", got)
 	}
 
-	result.Err = errors.New("查询失败")
-	if got := result.Health(10_000_000); got != HealthError {
+	account := AccountResult{
+		Balances: []BalanceResult{result},
+		Err:      errors.New("查询失败"),
+	}
+	if got := account.Health(10_000_000); got != HealthError {
 		t.Fatalf("查询异常应优先于余额状态，实际 = %s", got)
 	}
+	result.Current = nil
 	if got := result.Change(); got != ChangeUnavailable {
-		t.Fatalf("查询异常不应产生环比，实际 = %s", got)
+		t.Fatalf("没有当前快照不应产生环比，实际 = %s", got)
 	}
 }
 
 func TestFirstAndUnchanged(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	current := &Snapshot{CheckedAt: now, Balance: Balance{AvailableMicros: 100}}
-	result := TokenResult{Current: current}
+	current := &Snapshot{
+		CheckedAt: now,
+		Balance:   Balance{AvailableMicros: 100},
+	}
+	result := BalanceResult{Current: current}
 	if result.Change() != ChangeFirst {
 		t.Fatal("没有历史记录时应标记首次记录")
 	}
 	result.Previous = &Snapshot{Balance: current.Balance}
 	if result.Change() != ChangeUnchanged {
 		t.Fatal("相同余额应标记持平")
+	}
+}
+
+func TestAccountHealthAndCompactCurrencyFormat(t *testing.T) {
+	t.Parallel()
+	unavailable := false
+	account := AccountResult{Balances: []BalanceResult{
+		{
+			Currency: CurrencyCNY,
+			Current:  &Snapshot{Balance: Balance{AvailableMicros: 100_000_000}},
+		},
+		{
+			Currency: CurrencyUSD,
+			Current: &Snapshot{
+				IsAvailable: &unavailable,
+				Balance:     Balance{AvailableMicros: 100_000_000},
+			},
+		},
+	}}
+	if got := account.Health(10_000_000); got != HealthUnavailable {
+		t.Fatalf("平台不可用应优先于余额状态，实际 = %s", got)
+	}
+	if got := FormatCompact(CurrencyCNY, 433256_456_100); got != "¥433,256.4561" {
+		t.Fatalf("紧凑人民币格式 = %q", got)
+	}
+	if got := FormatCompact(CurrencyUSD, 20_000_000); got != "US$20.00" {
+		t.Fatalf("紧凑美元格式 = %q", got)
 	}
 }

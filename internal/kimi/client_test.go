@@ -29,15 +29,16 @@ func TestFetchBalance(t *testing.T) {
 		}`)
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newClient(server.URL+"/v1/users/me/balance", server.Client())
 	balance, err := client.FetchBalance(context.Background(), token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if balance.AvailableMicros != 49_588_940 || balance.VoucherMicros != 46_588_930 || balance.CashMicros != 3_000_010 {
+	if len(balance.Balances) != 1 || balance.Balances[0].Currency != "CNY" {
+		t.Fatalf("Kimi 应返回单条 CNY 余额: %+v", balance)
+	}
+	got := balance.Balances[0].Balance
+	if got.AvailableMicros != 49_588_940 || got.VoucherMicros != 46_588_930 || got.CashMicros != 3_000_010 {
 		t.Fatalf("余额转换错误: %+v", balance)
 	}
 }
@@ -54,15 +55,13 @@ func TestFetchBalanceAcceptsHighPrecisionDebt(t *testing.T) {
 		}`)
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newClient(server.URL+"/v1/users/me/balance", server.Client())
 	balance, err := client.FetchBalance(t.Context(), "test-token")
 	if err != nil {
 		t.Fatalf("超精度欠费应当可以解析: %v", err)
 	}
-	if balance.AvailableMicros != 0 || balance.VoucherMicros != 0 || balance.CashMicros != -6_404_450 {
+	got := balance.Balances[0].Balance
+	if got.AvailableMicros != 0 || got.VoucherMicros != 0 || got.CashMicros != -6_404_450 {
 		t.Fatalf("欠费余额转换错误: %+v", balance)
 	}
 }
@@ -85,17 +84,23 @@ func TestFetchBalanceErrors(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	client, err := NewClient(server.URL, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newClient(server.URL+"/v1/users/me/balance", server.Client())
 	for _, test := range []struct {
 		token   string
 		message string
 	}{
-		{token: "sk-unauthorized123456", message: "API Key 无效"},
-		{token: "sk-businesserror123456", message: "余额服务不可用"},
-		{token: "sk-precisionerror123456", message: "小数精度超过 6 位"},
+		{
+			token:   "sk-unauthorized123456",
+			message: "API Key 无效",
+		},
+		{
+			token:   "sk-businesserror123456",
+			message: "余额服务不可用",
+		},
+		{
+			token:   "sk-precisionerror123456",
+			message: "小数精度超过 6 位",
+		},
 	} {
 		_, err := client.FetchBalance(context.Background(), test.token)
 		if err == nil || !strings.Contains(err.Error(), test.message) {
@@ -103,7 +108,7 @@ func TestFetchBalanceErrors(t *testing.T) {
 		}
 	}
 
-	_, err = client.FetchBalance(context.Background(), echoToken)
+	_, err := client.FetchBalance(context.Background(), echoToken)
 	if err == nil || strings.Contains(err.Error(), echoToken) || !strings.Contains(err.Error(), "[已隐藏]") {
 		t.Fatalf("上游错误响应不应回显令牌: %v", err)
 	}
@@ -118,11 +123,8 @@ func TestHTTPErrorRedactionBeforeTruncation(t *testing.T) {
 				_, _ = fmt.Fprint(w, strings.Repeat("x", size)+marker)
 			}))
 			t.Cleanup(server.Close)
-			client, err := NewClient(server.URL, server.Client())
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, err = client.FetchBalance(t.Context(), marker)
+			client := newClient(server.URL+"/v1/users/me/balance", server.Client())
+			_, err := client.FetchBalance(t.Context(), marker)
 			if err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), marker[:5]) {
 				t.Fatal("error must retain the status code and omit credential fragments")
 			}
@@ -140,10 +142,7 @@ func TestBalanceDoesNotFollowRedirects(t *testing.T) {
 		http.Redirect(w, r, "/other", http.StatusTemporaryRedirect)
 	}))
 	t.Cleanup(server.Close)
-	client, err := NewClient(server.URL, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := newClient(server.URL+"/v1/users/me/balance", server.Client())
 	if _, err := client.FetchBalance(t.Context(), "test-only"); err == nil || !strings.Contains(err.Error(), "307") {
 		t.Fatal("expected the initial redirect status")
 	}

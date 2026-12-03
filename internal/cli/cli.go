@@ -18,12 +18,15 @@ import (
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/term"
 
-	"kimi_balance_monitor/internal/config"
-	"kimi_balance_monitor/internal/kimi"
-	"kimi_balance_monitor/internal/monitor"
-	"kimi_balance_monitor/internal/secrets"
-	"kimi_balance_monitor/internal/store"
-	"kimi_balance_monitor/internal/web"
+	"github.com/AyakuraYuki/balancescope/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/deepseek"
+	"github.com/AyakuraYuki/balancescope/internal/kimi"
+	"github.com/AyakuraYuki/balancescope/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/monitor"
+	"github.com/AyakuraYuki/balancescope/internal/secrets"
+	"github.com/AyakuraYuki/balancescope/internal/settings"
+	"github.com/AyakuraYuki/balancescope/internal/store"
+	"github.com/AyakuraYuki/balancescope/internal/web"
 )
 
 var errCommandRequired = errors.New("需要指定要执行的命令")
@@ -45,17 +48,16 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, 
 func newRootCommand(stdin io.Reader, stdout io.Writer, logger *zerolog.Logger) *cobra.Command {
 	configPath := config.DefaultPath
 	root := &cobra.Command{
-		Use:   "kimi-monitor",
-		Short: "Kimi 令牌余额监控",
-		Long: `Kimi 令牌余额监控
+		Use:   "balancescope",
+		Short: "BalanceScope · AI 平台余额监控",
+		Long: `BalanceScope · AI 平台余额监控
 
 配置项：
   security.master_key   32 字节主密钥的 Base64 或十六进制表示
   database.dsn          PostgreSQL DSN
-  kimi.api_base_url     Kimi API 源站，默认 https://api.moonshot.cn
-  monitor.interval      查询间隔，默认 10m
-  monitor.low_balance   低余额预警线（元），默认 10
-  monitor.concurrency   并发查询数，默认 4
+  monitor.interval      查询间隔，默认 10m；可由控制台数据库设置覆盖
+  monitor.low_balance   低余额预警线（各币种同数值），默认 10
+  monitor.concurrency   全局账号并发查询数，默认 4
   wecom.webhook_url     企业微信群机器人默认 webhook 地址
   web.enabled           运行时启用管理界面，默认关闭
 
@@ -108,7 +110,8 @@ func newGenerateKeyCommand() *cobra.Command {
 func newHashPasswordCommand() *cobra.Command {
 	var stdinMode bool
 	cmd := &cobra.Command{
-		Use: "hash-password", Short: "为本地管理员生成 bcrypt 密码哈希",
+		Use: "hash-password",
+		Short: "为本地管理员生成 bcrypt 密码哈希",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 0 {
 				return errors.New("密码请从终端或标准输入读取")
@@ -162,11 +165,11 @@ func newAddCommand(configPath *string, logger *zerolog.Logger) *cobra.Command {
 	command := &cobra.Command{
 		Use:   "add <sk-...>",
 		Short: "添加 Kimi 令牌",
-		Example: `  kimi-monitor add --stdin
-  kimi-monitor add <sk-...>`,
+		Example: `  balancescope add --stdin
+  balancescope add <sk-...>`,
 		Args: func(_ *cobra.Command, args []string) error {
 			if (fromStdin && len(args) != 0) || (!fromStdin && len(args) != 1) {
-				return fmt.Errorf("用法：kimi-monitor add --stdin，或 kimi-monitor add <sk-...>")
+				return fmt.Errorf("用法：balancescope add --stdin，或 balancescope add <sk-...>")
 			}
 			return nil
 		},
@@ -193,8 +196,8 @@ func newRemarkCommand(configPath *string, logger *zerolog.Logger) *cobra.Command
 	return &cobra.Command{
 		Use:   "remark <ID|打码名称> <备注>",
 		Short: "设置或清除令牌备注",
-		Example: `  kimi-monitor remark 1 '生产环境主账号'
-  kimi-monitor remark 1 ''`,
+		Example: `  balancescope remark 1 '生产环境主账号'
+  balancescope remark 1 ''`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return setTokenRemark(cmd.Context(), *configPath, args[0], args[1], logger)
@@ -205,7 +208,7 @@ func newRemarkCommand(configPath *string, logger *zerolog.Logger) *cobra.Command
 func newRemoveCommand(configPath *string, logger *zerolog.Logger) *cobra.Command {
 	return &cobra.Command{
 		Use:   "remove <ID|打码名称>",
-		Short: "删除令牌及其余额历史",
+		Short: "归档令牌并保留余额历史",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return removeToken(cmd.Context(), *configPath, args[0], logger)
@@ -336,6 +339,14 @@ func setTokenRemark(ctx context.Context, configPath, selector, remark string, lo
 	if err != nil {
 		return err
 	}
+	// 旧 CLI 的一个 Token 对应一个独立账号，报告展示账号备注，因此同步更新。
+	account, err := database.GetAccount(ctx, token.AccountID)
+	if err != nil {
+		return err
+	}
+	if err := database.UpdateAccount(ctx, account.ID, account.Name, remark); err != nil {
+		return err
+	}
 	logger.Info().
 		Int64("token_id", token.ID).
 		Str("token_name", token.Name).
@@ -357,62 +368,59 @@ func removeToken(ctx context.Context, configPath string, identifier string, logg
 	if err != nil {
 		return err
 	}
-	logger.Info().Str("token_name", name).Msg("已删除令牌")
+	logger.Info().Str("token_name", name).Msg("已归档令牌")
 	return nil
 }
+
+var monitorHTTPClient = func() *http.Client { return &http.Client{Timeout: 20 * time.Second} }
 
 func runMonitor(ctx context.Context, configPath string, once bool, logger *zerolog.Logger) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
 	}
-
+	for _, warning := range cfg.Warnings {
+		logger.Warn().Msg(warning)
+	}
 	cipher, err := cipherFromConfig(cfg)
 	if err != nil {
 		return err
 	}
-
-	httpClient := &http.Client{Timeout: 20 * time.Second}
-	api, err := kimi.NewClient(cfg.Kimi.APIBaseURL, httpClient)
-	if err != nil {
-		return err
-	}
-
+	httpClient := monitorHTTPClient()
 	database, err := openDatabase(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
-
-	service := &monitor.Service{
-		Store:       database,
-		API:         api,
-		Cipher:      cipher,
-		MaxParallel: cfg.Monitor.Concurrency,
+	runtimeSettings, err := settings.NewManager(ctx, database, cfg)
+	if err != nil {
+		return err
 	}
-
+	service := &monitor.Service{
+		Store: database,
+		Clients: map[model.Platform]monitor.BalanceClient{
+			model.PlatformKimi:     kimi.NewClient(httpClient),
+			model.PlatformDeepSeek: deepseek.NewClient(httpClient),
+		},
+		Cipher:   cipher,
+		Settings: runtimeSettings,
+		Logger:   logger,
+	}
 	delivery := &monitor.Delivery{
 		Store:       database,
 		Cipher:      cipher,
 		FallbackURL: cfg.WeCom.WebhookURL,
 		HTTPClient:  httpClient,
 	}
-
 	if once {
-		return monitor.RunOnce(ctx, service, delivery, cfg.LowBalanceMicros(), logger)
+		return monitor.RunOnce(ctx, service, delivery, logger)
 	}
-
 	if !cfg.Web.Enabled {
-		return monitor.Run(ctx, service, delivery, cfg.Monitor.Interval.Duration, cfg.LowBalanceMicros(), logger)
+		return monitor.Run(ctx, service, delivery, logger)
 	}
-
 	group, runCtx := errgroup.WithContext(ctx)
-	group.Go(func() error {
-		return web.Run(runCtx, cfg, database, cipher, logger)
-	})
-	group.Go(func() error {
-		return monitor.Run(runCtx, service, delivery, cfg.Monitor.Interval.Duration, cfg.LowBalanceMicros(), logger)
-	})
+	group.Go(func() error { return web.Run(runCtx, cfg, database, cipher, runtimeSettings, logger) })
+	group.Go(func() error { return monitor.Run(runCtx, service, delivery, logger) })
 	return group.Wait()
 }
 

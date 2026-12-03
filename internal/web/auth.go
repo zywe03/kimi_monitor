@@ -17,7 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
 
-	"kimi_balance_monitor/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/config"
 )
 
 const sessionLifetime = 8 * time.Hour
@@ -54,10 +54,12 @@ func NewAuth(cfg config.WebConfig) (*Auth, error) {
 		return nil, err
 	}
 	return &Auth{
-		cfg:      cfg,
-		sessions: make(map[string]webSession), attempts: make(map[string]loginWindow),
-		pending: make(map[string]oidcLogin), hashSlots: make(chan struct{}, 4),
-		oidc: newOIDCClient(),
+		cfg:       cfg,
+		sessions:  make(map[string]webSession),
+		attempts:  make(map[string]loginWindow),
+		pending:   make(map[string]oidcLogin),
+		hashSlots: make(chan struct{}, 4),
+		oidc:      newOIDCClient(),
 	}, nil
 }
 
@@ -152,7 +154,11 @@ func (a *Auth) sessionInfo(c *gin.Context) {
 }
 
 func (a *Auth) sessionPayload(s webSession, ok bool) gin.H {
-	payload := gin.H{"authenticated": ok, "local_enabled": a.cfg.PasswordHash != "", "oidc_enabled": a.cfg.OIDC.Issuer != ""}
+	payload := gin.H{
+		"authenticated": ok,
+		"local_enabled": a.cfg.PasswordHash != "",
+		"oidc_enabled":  a.cfg.OIDC.Issuer != "",
+	}
 	if ok {
 		payload["username"] = s.username
 		payload["csrf_token"] = s.csrf
@@ -228,7 +234,10 @@ func (a *Auth) reserveLogin(c *gin.Context, method string) (loginReservation, bo
 	}
 	w.count++
 	a.attempts[key] = w
-	return loginReservation{key: key, expires: w.expires}, true
+	return loginReservation{
+		key:     key,
+		expires: w.expires,
+	}, true
 }
 
 // A successful sign-in returns only its own slot, preserving other failed attempts

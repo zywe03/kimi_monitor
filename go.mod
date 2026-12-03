@@ -1,4 +1,4 @@
-module kimi_balance_monitor
+module github.com/AyakuraYuki/balancescope
 
 go 1.27.4
 

@@ -16,21 +16,23 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
-	"kimi_balance_monitor/internal/config"
-	"kimi_balance_monitor/internal/secrets"
-	"kimi_balance_monitor/internal/store"
+	"github.com/AyakuraYuki/balancescope/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/secrets"
+	"github.com/AyakuraYuki/balancescope/internal/settings"
+	"github.com/AyakuraYuki/balancescope/internal/store"
 )
 
 //go:embed static/*
 var assets embed.FS
 
 type console struct {
-	cfg    config.Config
-	db     *store.Store
-	cipher *secrets.Cipher
+	cfg      config.Config
+	db       *store.Store
+	cipher   *secrets.Cipher
+	settings *settings.Manager
 }
 
-func newRouter(cfg config.Config, db *store.Store, cipher *secrets.Cipher) (*gin.Engine, error) {
+func newRouter(cfg config.Config, db *store.Store, cipher *secrets.Cipher, runtimeSettings *settings.Manager) (*gin.Engine, error) {
 	auth, err := NewAuth(cfg.Web)
 	if err != nil {
 		return nil, err
@@ -67,14 +69,28 @@ func newRouter(cfg config.Config, db *store.Store, cipher *secrets.Cipher) (*gin
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	})
-	app := &console{cfg: cfg, db: db, cipher: cipher}
+	app := &console{
+		cfg:      cfg,
+		db:       db,
+		cipher:   cipher,
+		settings: runtimeSettings,
+	}
 	api.GET("/overview", app.overview)
-	api.POST("/tokens", app.addToken)
-	api.PATCH("/tokens/:id", app.changeRemark)
-	api.PUT("/tokens/:id/monitoring", app.changeMonitoring)
-	api.DELETE("/tokens/:id", app.deleteToken)
+	api.POST("/accounts", app.addAccount)
+	api.PATCH("/accounts/:id", app.updateAccount)
+	api.PUT("/accounts/:id/monitoring", app.changeAccountMonitoring)
+	api.DELETE("/accounts/:id", app.archiveAccount)
+	api.POST("/accounts/:id/merge", app.mergeAccount)
+	api.POST("/accounts/:id/keys", app.addKey)
+	api.PATCH("/keys/:id", app.changeKeyRemark)
+	api.PUT("/keys/:id/enabled", app.changeKeyMonitoring)
+	api.POST("/keys/:id/move", app.moveKey)
+	api.DELETE("/keys/:id", app.archiveKey)
 	api.GET("/consumption", app.consumption)
 	api.GET("/consumption.csv", app.consumption)
+	api.GET("/settings/monitor", app.monitorSettings)
+	api.PUT("/settings/monitor", app.saveMonitorSettings)
+	api.DELETE("/settings/monitor", app.clearMonitorSettings)
 	api.GET("/settings/webhook", app.webhook)
 	api.PUT("/settings/webhook", app.setWebhook)
 	api.DELETE("/settings/webhook", app.clearWebhook)
@@ -82,9 +98,9 @@ func newRouter(cfg config.Config, db *store.Store, cipher *secrets.Cipher) (*gin
 }
 
 // Run shares the monitor's database and lifetime; public TLS is terminated by the reverse proxy.
-func Run(ctx context.Context, cfg config.Config, db *store.Store, cipher *secrets.Cipher, logger *zerolog.Logger) error {
+func Run(ctx context.Context, cfg config.Config, db *store.Store, cipher *secrets.Cipher, runtimeSettings *settings.Manager, logger *zerolog.Logger) error {
 	gin.SetMode(gin.ReleaseMode)
-	router, err := newRouter(cfg, db, cipher)
+	router, err := newRouter(cfg, db, cipher, runtimeSettings)
 	if err != nil {
 		return err
 	}
@@ -93,9 +109,13 @@ func Run(ctx context.Context, cfg config.Config, db *store.Store, cipher *secret
 		return fmt.Errorf("管理界面监听失败: %w", err)
 	}
 	server := &http.Server{
-		Handler: router, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
-		WriteTimeout: 35 * time.Second, IdleTimeout: 75 * time.Second, MaxHeaderBytes: 32 << 10,
-		BaseContext: func(net.Listener) context.Context { return ctx },
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      35 * time.Second,
+		IdleTimeout:       75 * time.Second,
+		MaxHeaderBytes:    32 << 10,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 	done := make(chan struct{})
 	stopShutdown := context.AfterFunc(ctx, func() {

@@ -51,6 +51,9 @@ wecom:
 	if config.LowBalanceMicros() != 12_500_000 {
 		t.Fatalf("预警线 = %d，期望 12500000", config.LowBalanceMicros())
 	}
+	if len(config.Warnings) != 1 || !strings.Contains(config.Warnings[0], "api_base_url") {
+		t.Fatalf("旧官方 API 地址应产生弃用警告: %v", config.Warnings)
+	}
 }
 
 func TestLoadDefaults(t *testing.T) {
@@ -63,8 +66,11 @@ func TestLoadDefaults(t *testing.T) {
 	if config.Monitor.Interval.Duration != 10*time.Minute || config.Monitor.Concurrency != 4 || config.LowBalanceMicros() != 10_000_000 {
 		t.Fatalf("默认监控配置错误: %+v", config.Monitor)
 	}
-	if config.Kimi.APIBaseURL != "https://api.moonshot.cn" {
-		t.Fatalf("默认 API 地址错误: %s", config.Kimi.APIBaseURL)
+	if config.Kimi.APIBaseURL != "" {
+		t.Fatalf("运行时配置不应再暴露 API 地址: %s", config.Kimi.APIBaseURL)
+	}
+	if len(config.Warnings) != 0 {
+		t.Fatalf("未配置旧 API 地址时不应产生警告: %v", config.Warnings)
 	}
 }
 
@@ -76,12 +82,48 @@ func TestLoadRejectsUnsafeOrInvalidConfig(t *testing.T) {
 		mode     os.FileMode
 		contains string
 	}{
-		{name: "未知字段", body: "unknown: true\n", mode: 0o600, contains: "field unknown not found"},
-		{name: "权限过宽", body: "{}", mode: 0o644, contains: "chmod 600"},
-		{name: "缺少 DSN", body: "database:\n  dsn: '  '\n", mode: 0o600, contains: "database.dsn 不能为空"},
-		{name: "无效间隔", body: "database:\n  dsn: postgres://localhost/test\nmonitor:\n  interval: soon\n", mode: 0o600, contains: "无效时间间隔"},
-		{name: "负数预警线", body: "database:\n  dsn: postgres://localhost/test\nmonitor:\n  low_balance: -1\n", mode: 0o600, contains: "不能为负数"},
-		{name: "零并发", body: "database:\n  dsn: postgres://localhost/test\nmonitor:\n  concurrency: 0\n", mode: 0o600, contains: "必须大于 0"},
+		{
+			name:     "未知字段",
+			body:     "unknown: true\n",
+			mode:     0o600,
+			contains: "field unknown not found",
+		},
+		{
+			name:     "权限过宽",
+			body:     "{}",
+			mode:     0o644,
+			contains: "chmod 600",
+		},
+		{
+			name:     "缺少 DSN",
+			body:     "database:\n  dsn: '  '\n",
+			mode:     0o600,
+			contains: "database.dsn 不能为空",
+		},
+		{
+			name:     "无效间隔",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  interval: soon\n",
+			mode:     0o600,
+			contains: "无效时间间隔",
+		},
+		{
+			name:     "负数预警线",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  low_balance: -1\n",
+			mode:     0o600,
+			contains: "不能为负数",
+		},
+		{
+			name:     "零并发",
+			body:     "database:\n  dsn: postgres://localhost/test\nmonitor:\n  concurrency: 0\n",
+			mode:     0o600,
+			contains: "必须大于 0",
+		},
+		{
+			name:     "自定义旧 API 地址",
+			body:     "database:\n  dsn: postgres://localhost/test\nkimi:\n  api_base_url: https://proxy.example.com\n",
+			mode:     0o600,
+			contains: "已不再支持",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			path := writeConfig(t, t.TempDir(), test.body, test.mode)

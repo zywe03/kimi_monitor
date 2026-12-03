@@ -2,31 +2,37 @@ package monitor
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"kimi_balance_monitor/internal/config"
-	"kimi_balance_monitor/internal/model"
-	"kimi_balance_monitor/internal/wecom"
+	"github.com/AyakuraYuki/balancescope/internal/config"
+	"github.com/AyakuraYuki/balancescope/internal/model"
+	"github.com/AyakuraYuki/balancescope/internal/wecom"
 )
 
-// BuildMessages 生成整体报告；超出企业微信限制时按完整令牌块拆分。
-func BuildMessages(results []model.TokenResult, checkedAt time.Time, lowThresholdMicros int64, consumption model.ConsumptionSummary) []string {
-	header := buildHeader("## Kimi 令牌余额监控", results, checkedAt, lowThresholdMicros)
-	continuationHeader := buildHeader("## Kimi 令牌余额监控（续）", results, checkedAt, lowThresholdMicros)
+// BuildMessages 按平台生成报告，超出限制时以完整账号块拆分。
+func BuildMessages(platform model.Platform, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros int64, consumption model.ConsumptionSummary) []string {
+	title := "## BalanceScope · " + platform.DisplayName()
+	header := buildHeader(title, results, checkedAt, lowThresholdMicros)
+	continuationHeader := buildHeader(title+"（续）", results, checkedAt, lowThresholdMicros)
 	footer := buildConsumptionFooter(consumption, checkedAt)
 	if len(results) == 0 {
-		return []string{strings.TrimSpace(header + "\n暂无已配置的令牌。\n\n" + footer)}
+		return []string{strings.TrimSpace(header + "\n暂无已配置的账号。\n\n" + footer)}
 	}
 
 	blocks := make([]string, 0, len(results))
 	includeYesterday := shouldIncludeYesterday(checkedAt)
 	for _, result := range results {
 		if !includeYesterday {
-			result.YesterdayConsumptionMicros = 0
+			clear(result.Yesterday)
+			for index := range result.Balances {
+				result.Balances[index].YesterdayConsumptionMicros = 0
+			}
 		}
-		blocks = append(blocks, buildTokenBlock(result, lowThresholdMicros))
+		blocks = append(blocks, buildAccountBlock(platform, result, lowThresholdMicros))
 	}
 	messages := make([]string, 0, 1)
 	current := header
@@ -55,24 +61,18 @@ func BuildMessages(results []model.TokenResult, checkedAt time.Time, lowThreshol
 func buildConsumptionFooter(consumption model.ConsumptionSummary, checkedAt time.Time) string {
 	localTime := checkedAt.In(config.CST())
 	var builder strings.Builder
-	_, _ = fmt.Fprintf(
-		&builder,
-		"### 消耗统计（北京时间）\n> 今日累计消耗（00:00 至 %s）：**%s**\n",
-		localTime.Format("15:04:05"),
-		model.FormatCNY(consumption.TodayMicros),
-	)
-	if shouldIncludeYesterday(checkedAt) {
-		_, _ = fmt.Fprintf(
-			&builder,
-			"> 昨日总消耗（%s）：**%s**\n",
-			localTime.AddDate(0, 0, -1).Format(time.DateOnly),
-			model.FormatCNY(consumption.YesterdayMicros),
-		)
+	_, _ = fmt.Fprintf(&builder, "### 消耗估算（北京时间）\n> 统计截至：%s\n", localTime.Format("15:04:05"))
+	for _, item := range consumption.Items {
+		_, _ = fmt.Fprintf(&builder, "> %s 今日：**%s**\n", item.Currency, model.FormatCompact(item.Currency, item.TodayMicros))
+		if shouldIncludeYesterday(checkedAt) {
+			_, _ = fmt.Fprintf(&builder, "> %s 昨日（%s）：**%s**\n",
+				item.Currency, localTime.AddDate(0, 0, -1).Format(time.DateOnly), model.FormatCompact(item.Currency, item.YesterdayMicros))
+		}
 	}
+	builder.WriteString("> 口径：相邻成功余额快照下降量，非官方账单。\n")
 	return builder.String()
 }
 
-// shouldIncludeYesterday 判断通知是否需要展示前一自然日消耗，时段均为左闭右开区间。
 func shouldIncludeYesterday(checkedAt time.Time) bool {
 	switch checkedAt.In(config.CST()).Hour() {
 	case 8, 11, 15:
@@ -82,125 +82,103 @@ func shouldIncludeYesterday(checkedAt time.Time) bool {
 	}
 }
 
-func buildHeader(title string, results []model.TokenResult, checkedAt time.Time, lowThresholdMicros int64) string {
-	var (
-		normal         int
-		low            int
-		exhausted      int
-		failed         int
-		replenished    int
-		totalAvailable int64
-		statusParts    []string
-		availableParts []string
-	)
+func buildHeader(title string, results []model.AccountResult, checkedAt time.Time, lowThresholdMicros int64) string {
+	counts := map[model.Health]int{}
+	totals := map[model.Currency]int64{}
+	keys := 0
 	for _, result := range results {
-		switch result.Health(lowThresholdMicros) {
-		case model.HealthNormal:
-			normal++
-		case model.HealthLow:
-			low++
-		case model.HealthExhausted:
-			exhausted++
-		case model.HealthError:
-			failed++
-		}
-		if result.Change() == model.ChangeReplenished {
-			replenished++
-		}
-		if result.Err == nil && result.Current != nil {
-			totalAvailable += result.Current.Balance.AvailableMicros
+		counts[result.Health(lowThresholdMicros)]++
+		keys += result.KeyCount
+		for _, item := range result.Balances {
+			if item.Current != nil {
+				totals[item.Currency] += item.Current.Balance.AvailableMicros
+			}
 		}
 	}
-
-	statusParts = append(statusParts, fmt.Sprintf("🟢 正常 %d", normal))
-	if low > 0 {
-		statusParts = append(statusParts, fmt.Sprintf("🟡 预警 %d", low))
+	statusParts := []string{fmt.Sprintf("🟢 %d", counts[model.HealthNormal])}
+	if counts[model.HealthLow] > 0 {
+		statusParts = append(statusParts, fmt.Sprintf("🟡 %d", counts[model.HealthLow]))
 	}
-	if exhausted > 0 {
-		statusParts = append(statusParts, fmt.Sprintf("🔴 用尽 %d", exhausted))
+	if counts[model.HealthExhausted] > 0 {
+		statusParts = append(statusParts, fmt.Sprintf("🔴 %d", counts[model.HealthExhausted]))
 	}
-	if failed > 0 {
-		statusParts = append(statusParts, fmt.Sprintf("⚠️ 异常 %d", failed))
+	if counts[model.HealthUnavailable] > 0 {
+		statusParts = append(statusParts, fmt.Sprintf("⛔ %d", counts[model.HealthUnavailable]))
 	}
-
-	availableParts = append(availableParts, fmt.Sprintf("可用余额合计：**%s**", model.FormatCNY(totalAvailable)))
-	if replenished > 0 {
-		availableParts = append(availableParts, fmt.Sprintf("本轮补充：%d 个", replenished))
+	if counts[model.HealthError] > 0 {
+		statusParts = append(statusParts, fmt.Sprintf("⚠️ %d", counts[model.HealthError]))
 	}
+	threshold := strings.TrimSuffix(strings.TrimRight(model.Decimal(lowThresholdMicros), "0"), ".")
 
-	return fmt.Sprintf(`%s
-> 检查时间：%s
-> 令牌：%d 个 ｜ %s
-> %s
-> 低余额预警线：%s
-
-`,
-		title,
-		checkedAt.In(config.CST()).Format(time.DateTime),
-		len(results),
-		strings.Join(statusParts, " | "),
-		strings.Join(availableParts, " | "),
-		model.FormatCNY(lowThresholdMicros))
+	var builder strings.Builder
+	_, _ = fmt.Fprintf(&builder, `%s
+> 检查：%s
+> 账号：%d ｜ Key：%d
+> 状态：%s
+`, title, checkedAt.In(config.CST()).Format("01-02 15:04"), len(results), keys, strings.Join(statusParts, " ｜ "))
+	for _, currency := range slices.Sorted(maps.Keys(totals)) {
+		_, _ = fmt.Fprintf(&builder, "> %s 可用合计：**%s**\n", currency, model.FormatCompact(currency, totals[currency]))
+	}
+	_, _ = fmt.Fprintf(&builder, "> 低余额阈值：%s（各币种同数值）\n\n", threshold)
+	return builder.String()
 }
 
-func buildTokenBlock(result model.TokenResult, lowThresholdMicros int64) string {
+func buildAccountBlock(platform model.Platform, result model.AccountResult, lowThresholdMicros int64) string {
 	var builder strings.Builder
-	_, _ = fmt.Fprintf(&builder, "### #%d `%s`\n", result.TokenID, result.Name)
-
+	_, _ = fmt.Fprintf(&builder, "### #%d %s\n", result.AccountID, markdownText(result.Name))
 	if remark := strings.TrimSpace(result.Remark); remark != "" {
 		_, _ = fmt.Fprintf(&builder, "> 备注：%s\n", markdownText(remark))
 	}
-
+	if result.UsedKeyName != "" {
+		_, _ = fmt.Fprintf(&builder, "> Key：`%s`", markdownText(result.UsedKeyName))
+		if result.KeyCount > 1 {
+			_, _ = fmt.Fprintf(&builder, " 等 %d 个", result.KeyCount)
+		}
+		builder.WriteString("\n")
+	}
 	if result.Health(lowThresholdMicros) == model.HealthError {
 		builder.WriteString("<font color=\"warning\">⚠️ 查询异常</font>\n")
 		_, _ = fmt.Fprintf(&builder, "> 错误：%s\n", markdownText(errorMessage(result.Err)))
-		writeTokenConsumption(&builder, result.TodayConsumptionMicros, result.YesterdayConsumptionMicros)
-		builder.WriteString("> 本轮未生成余额快照；后续环比仍使用最近一次成功记录。\n\n")
-		return builder.String()
-	}
-
-	var (
-		status  = statusText(result.Health(lowThresholdMicros))
-		balance = model.FormatCNY(result.Current.Balance.AvailableMicros)
-	)
-
-	if result.Change() == model.ChangeUnchanged {
-		_, _ = fmt.Fprintf(&builder, "%s　可用余额：**%s**\n", status, balance)
-		writeTokenConsumption(&builder, result.TodayConsumptionMicros, result.YesterdayConsumptionMicros)
+		writeCurrencyConsumption(&builder, result.Today, "今日估算")
+		writeCurrencyConsumption(&builder, result.Yesterday, "昨日估算")
 		builder.WriteString("\n")
 		return builder.String()
 	}
 
-	_, _ = fmt.Fprintf(&builder, "%s　%s\n", status, changeText(result))
-	_, _ = fmt.Fprintf(&builder, "> 可用余额：**%s**\n", balance)
-	writeTokenConsumption(&builder, result.TodayConsumptionMicros, result.YesterdayConsumptionMicros)
-
-	if result.Previous != nil {
-		var (
-			available = model.FormatCNY(result.Previous.Balance.AvailableMicros)
-			checkedAt = result.Previous.CheckedAt.In(config.CST()).Format(time.DateTime)
-		)
-		_, _ = fmt.Fprintf(&builder, "> 上次可用：%s（%s）\n", available, checkedAt)
+	builder.WriteString(statusText(result.Health(lowThresholdMicros)) + "\n")
+	availableLabel, cashLabel, voucherLabel := "可用", "现金", "代金券"
+	if platform == model.PlatformDeepSeek {
+		availableLabel, cashLabel, voucherLabel = "总余额", "充值", "赠金"
 	}
-
-	var (
-		cash = model.FormatCNY(result.Current.Balance.CashMicros)
-	)
-	if result.Current.Balance.VoucherMicros > 0 {
-		_, _ = fmt.Fprintf(&builder, "> 现金：%s | 代金券：%s\n\n", cash, model.FormatCNY(result.Current.Balance.VoucherMicros))
-	} else {
-		_, _ = fmt.Fprintf(&builder, "> 现金：%s\n\n", cash)
+	for _, item := range result.Balances {
+		currency := item.Currency
+		_, _ = fmt.Fprintf(&builder, "> %s %s：**%s**\n", currency, availableLabel,
+			model.FormatCompact(currency, item.Current.Balance.AvailableMicros))
+		if item.Current.Balance.CashMicros != 0 {
+			_, _ = fmt.Fprintf(&builder, "> %s %s：%s\n", currency, cashLabel, model.FormatCompact(currency, item.Current.Balance.CashMicros))
+		}
+		if item.Current.Balance.VoucherMicros != 0 {
+			_, _ = fmt.Fprintf(&builder, "> %s %s：%s\n", currency, voucherLabel, model.FormatCompact(currency, item.Current.Balance.VoucherMicros))
+		}
+		if text := changeText(item); text != "" {
+			_, _ = fmt.Fprintf(&builder, "> %s 环比：%s\n", currency, text)
+		}
+		if item.TodayConsumptionMicros > 0 {
+			_, _ = fmt.Fprintf(&builder, "> %s 今日估算：**%s**\n", currency, model.FormatCompact(currency, item.TodayConsumptionMicros))
+		}
+		if item.YesterdayConsumptionMicros > 0 {
+			_, _ = fmt.Fprintf(&builder, "> %s 昨日估算：**%s**\n", currency, model.FormatCompact(currency, item.YesterdayConsumptionMicros))
+		}
 	}
-
+	builder.WriteString("\n")
 	return builder.String()
 }
 
-func writeTokenConsumption(builder *strings.Builder, todayMicros, yesterdayMicros int64) {
-	if todayMicros > 0 {
-		_, _ = fmt.Fprintf(builder, "> 当日总消耗：**%s**\n", model.FormatCNY(todayMicros))
-	}
-	if yesterdayMicros > 0 {
-		_, _ = fmt.Fprintf(builder, "> 昨日总消耗：**%s**\n", model.FormatCNY(yesterdayMicros))
+func writeCurrencyConsumption(builder *strings.Builder, values map[model.Currency]int64, label string) {
+	for _, currency := range slices.Sorted(maps.Keys(values)) {
+		if values[currency] > 0 {
+			_, _ = fmt.Fprintf(builder, "> %s %s：**%s**\n", currency, label, model.FormatCompact(currency, values[currency]))
+		}
 	}
 }
 
@@ -212,35 +190,29 @@ func statusText(health model.Health) string {
 		return `<font color="warning">🟡 余额不足</font>`
 	case model.HealthExhausted:
 		return `<font color="warning">🔴 已用尽</font>`
+	case model.HealthUnavailable:
+		return `<font color="warning">⛔ 平台不可用</font>`
 	default:
 		return `<font color="warning">⚠️ 查询异常</font>`
 	}
 }
 
-func changeText(result model.TokenResult) string {
+func changeText(result model.BalanceResult) string {
 	switch result.Change() {
-	case model.ChangeFirst:
-		return "🆕 首次记录，暂无环比"
-	case model.ChangeUnchanged:
-		return "➖ 较上次无变化"
 	case model.ChangeReplenished:
 		delta, _ := result.DeltaMicros()
 		suffix := ""
 		if result.Current.Balance.AvailableMicros <= 0 {
-			suffix = "（已补充，但仍不可用）"
+			suffix = "（仍不可用）"
 		} else if result.Previous.Balance.AvailableMicros <= 0 {
 			suffix = "（已恢复可用）"
 		}
-		return fmt.Sprintf("📈 补充 **%s**%s", model.FormatCNY(delta), suffix)
+		return "📈 补充 **" + model.FormatCompact(result.Currency, delta) + "**" + suffix
 	case model.ChangeConsumption:
 		delta, _ := result.DeltaMicros()
-		suffix := ""
-		if result.Current.Balance.AvailableMicros <= 0 && result.Previous.Balance.AvailableMicros > 0 {
-			suffix = "（本轮耗尽）"
-		}
-		return fmt.Sprintf("📉 消耗 **%s**%s", model.FormatCNY(-delta), suffix)
+		return "📉 **" + model.FormatCompact(result.Currency, -delta) + "**"
 	default:
-		return "环比不可用"
+		return ""
 	}
 }
 
@@ -253,16 +225,11 @@ func errorMessage(err error) string {
 
 func markdownText(text string) string {
 	text = strings.NewReplacer(
-		"&", "&amp;",
-		"<", "&lt;",
-		">", "&gt;",
-		"`", "'",
-		"\r", " ",
-		"\n", " ",
+		"&", "&amp;", "<", "&lt;", ">", "&gt;", "`", "'", "\r", " ", "\n", " ",
 	).Replace(text)
 	runes := []rune(text)
-	if len(runes) > 180 {
-		return string(runes[:180]) + "……"
+	if len(runes) > 120 {
+		return string(runes[:120]) + "……"
 	}
 	return text
 }

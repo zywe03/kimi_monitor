@@ -2,9 +2,9 @@ GOOS   ?= linux
 GOARCH ?= amd64
 
 GO_LDFLAGS := -ldflags "-s -w"
-PKG        := ./cmd/kimi-monitor/
+PKG        := ./cmd/balancescope/
 DST        := ./bin
-BINARY     := kimi_monitor
+BINARY     := balancescope
 WEB_DIR    := ./web
 WEB_OUT    := ./internal/web/static
 
@@ -18,7 +18,7 @@ build: frontend
 	@mkdir -p $(DST)
 	@GOOS=$(GOOS) GOARCH=$(GOARCH) go build $(GO_LDFLAGS) -o $(DST)/$(BINARY) $(PKG)
 
-# 本地开发：Vite 开发服务器代理 /api 与 /auth 到 127.0.0.1:8080，需先运行 go run ./cmd/kimi-monitor run。
+# 本地开发：Vite 开发服务器代理 /api 与 /auth 到 127.0.0.1:8080，需先运行 go run ./cmd/balancescope run。
 dev:
 	@cd $(WEB_DIR) && bun run dev
 

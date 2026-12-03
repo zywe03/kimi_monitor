@@ -1,16 +1,17 @@
 # 复制为 config.yaml，填入敏感配置后执行 chmod 600 config.yaml。
 database:
-  # PostgreSQL 数据库需提前创建；程序会自动迁移表结构。
-  dsn: "postgres://kimi_monitor:替换为数据库密码@127.0.0.1:5432/kimi_monitor?sslmode=disable"
+  # PostgreSQL 数据库需提前创建；新库由 AutoMigrate 初始化。
+  # 旧版单平台库请按 Token ID 分组后手工执行 scripts/migrate_to_multi_platform_grouped.sql。
+  dsn: "postgres://balancescope:替换为数据库密码@127.0.0.1:5432/balancescope?sslmode=disable"
 
 security:
-  # 使用 kimi-monitor generate-key 生成，不要与 API Key 混淆。
+  # 使用 balancescope generate-key 生成，不要与 API Key 混淆。
   master_key: "替换为32字节主密钥的Base64或十六进制表示"
 
-kimi:
-  api_base_url: "https://api.moonshot.cn"
-
+# Kimi 和 DeepSeek 使用各自固定官方端点，不再需要 api_base_url。
+# 账号及 API Key 在控制台“账号与 Key”页面管理。
 monitor:
+  # 以下为数据库无覆盖记录时的 YAML 兜底值。
   interval: "10m"
   low_balance: 10
   concurrency: 4
@@ -25,12 +26,12 @@ web:
   # 默认仅本机可达。写成 ":8080" 即监听所有接口，此时由部署网络控制后端端口的可达性。
   # nginx 需保留原始 Host，并用 $scheme 覆盖 X-Forwarded-Proto。
   listen: "127.0.0.1:8080"
-  # 本地登录需要同时填写以下两项。使用 kimi-monitor hash-password 获取哈希。
+  # 本地登录需要同时填写以下两项。使用 balancescope hash-password 获取哈希。
   username: ""
   password_hash: ""
   # 只使用 SSO 时，上面两项保持空白。在 authentik 应用内绑定可登录的组或策略。
   # 启用 SSO 时，取消以下 YAML 块的注释并填写真实值。
   # oidc:
-  #   issuer: "https://sso.example.com/application/o/kimi-monitor/"
+  #   issuer: "https://sso.example.com/application/o/balancescope/"
   #   client_id: "客户端 ID"
   #   client_secret: "客户端密钥"
